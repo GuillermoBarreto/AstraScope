@@ -377,7 +377,11 @@ def normalize_satnogs(entry: dict[str, Any]) -> dict[str, Any]:
     line2 = str(entry.get("tle2", ""))
     if len(line1) < 69 or len(line2) < 63:
         raise ValueError("Invalid SatNOGS TLE record")
-    name = (optional_str(entry.get("tle0")) or "Unknown satellite").removeprefix("0 ").strip()
+    # The "0 " prefix strip and .strip() run after the fallback, so a
+    # tle0 of "0 " (or all whitespace) used to produce an empty name
+    # served as "". Re-apply the fallback: an empty-after-cleaning name
+    # is absent, like the non-string case above.
+    name = (optional_str(entry.get("tle0")) or "Unknown satellite").removeprefix("0 ").strip() or "Unknown satellite"
     norad_id = _tle_int(str(entry.get("norad_cat_id") or line1[2:7]))
     mean_motion = _tle_float(line2[52:63])
     slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-") or "satellite"

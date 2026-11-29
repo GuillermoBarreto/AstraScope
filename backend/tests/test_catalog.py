@@ -72,6 +72,16 @@ def test_normalize_satnogs_treats_non_string_name_as_absent() -> None:
     assert satellite["name"] == "Unknown satellite"
 
 
+def test_normalize_satnogs_blank_tle0_falls_back_to_unknown() -> None:
+    # The "0 " prefix strip and .strip() run after the fallback, so a
+    # tle0 of "0 " (or all whitespace) used to strip to an empty name
+    # served as "". An empty-after-cleaning name is absent too.
+    satellite = normalize_satnogs({**ISS, "tle0": "0 "})
+    assert satellite["name"] == "Unknown satellite"
+    satellite = normalize_satnogs({**ISS, "tle0": "   "})
+    assert satellite["name"] == "Unknown satellite"
+
+
 def satcat_record(**overrides):
     record = {
         "OBJECT_NAME": "ISS (ZARYA)",
@@ -982,6 +992,7 @@ def test_disk_cache_rejects_non_dict_data_sources(tmp_path, monkeypatch) -> None
     record["dataSources"] = {"orbit": "space-track"}
     cache_file.write_text(json.dumps({"schemaVersion": main.CACHE_SCHEMA_VERSION, "satellites": [record], "updatedAt": "2026-08-05T12:00:00+00:00", "upstream": "spacetrack"}), encoding="utf-8")
     assert main.read_disk_cache() is not None
+
 
 def test_disk_cache_rejects_non_string_name_operator_orbit(tmp_path, monkeypatch) -> None:
     # Same class as the dataSources fix: a hand-seeded record with a
