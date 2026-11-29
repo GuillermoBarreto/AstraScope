@@ -128,6 +128,16 @@ def test_normalize_satcat_treats_non_string_fields_as_absent() -> None:
     assert item["operationalStatus"] == "ACTIVE"
 
 
+def test_normalize_satcat_tiny_period_is_not_leo() -> None:
+    # 1440 / 1e-320 overflows to inf (float division raises nothing),
+    # and orbit_class maps inf to LEO: a nonsense period used to label
+    # the record LEO. An overflowing mean motion is no data, so the
+    # record falls back to OTHER; the raw period itself is kept.
+    item = normalize_satcat(satcat_record(PERIOD="1e-320"))
+    assert item["orbitalPeriodMinutes"] == 1e-320
+    assert item["orbitClass"] == "OTHER"
+
+
 def test_object_type_and_status_classification() -> None:
     assert object_type("PAY") == "PAYLOAD"
     assert object_type("R/B") == "ROCKET_BODY"

@@ -1,6 +1,7 @@
 import calendar
 import json
 import logging
+import math
 import re
 import time
 import csv
@@ -267,6 +268,12 @@ def normalize_satcat(entry: dict[str, Any]) -> dict[str, Any]:
     status = operational_status(entry.get("OPS_STATUS_CODE"), decay_date)
     period = optional_float(entry.get("PERIOD"))
     mean_motion = 1440 / period if period and period > 0 else None
+    # A denormal-tiny period overflows the division to inf (no exception
+    # for float division), and orbit_class maps inf to LEO: a nonsense
+    # period must not label the record LEO. An overflowing mean motion
+    # is no data, like the non-finite values optional_float rejects.
+    if mean_motion is not None and not math.isfinite(mean_motion):
+        mean_motion = None
     catalog_type = object_type(entry.get("OBJECT_TYPE"))
     data_status = (optional_str(entry.get("DATA_STATUS_CODE")) or "").strip() or None
     return {
