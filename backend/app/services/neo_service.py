@@ -68,8 +68,13 @@ def normalize_neo(entry: dict[str, Any]) -> NearEarthObject | None:
     # earlier, but id/name still used str(), so a dict/list id or name
     # became a "{...}" garbage string. Non-string values are absent here
     # too, and the fallback chain runs on the cleaned values only.
-    raw_id = optional_str(entry.get("id")) or optional_str(entry.get("neo_reference_id"))
-    raw_name = optional_str(entry.get("name"))
+    # A whitespace-only id is absent, not an id: without the strip, "   "
+    # was truthy, so it became the dedup key (and blocked the
+    # neo_reference_id fallback) and a whitespace-only name was served
+    # instead of "Unnamed object". Strip both, the way the approach
+    # date above is stripped before parsing.
+    raw_id = (optional_str(entry.get("id")) or "").strip() or (optional_str(entry.get("neo_reference_id")) or "").strip() or None
+    raw_name = (optional_str(entry.get("name")) or "").strip() or None
     # The id is a dedup key, so it has to identify the object, not the
     # approach: falling back to the bare approach date gave every id-less,
     # unnamed object on the same date the same id (issue #104). A name
