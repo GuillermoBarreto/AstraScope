@@ -72,6 +72,16 @@ def test_normalize_satnogs_treats_non_string_name_as_absent() -> None:
     assert satellite["name"] == "Unknown satellite"
 
 
+def test_normalize_satnogs_blank_tle0_falls_back_to_unknown() -> None:
+    # The "0 " prefix strip and .strip() run after the fallback, so a
+    # tle0 of "0 " (or all whitespace) used to strip to an empty name
+    # served as "". An empty-after-cleaning name is absent too.
+    satellite = normalize_satnogs({**ISS, "tle0": "0 "})
+    assert satellite["name"] == "Unknown satellite"
+    satellite = normalize_satnogs({**ISS, "tle0": "   "})
+    assert satellite["name"] == "Unknown satellite"
+
+
 def satcat_record(**overrides):
     record = {
         "OBJECT_NAME": "ISS (ZARYA)",
@@ -126,6 +136,16 @@ def test_normalize_satcat_treats_non_string_fields_as_absent() -> None:
     assert item["decayDate"] is None
     assert item["dataStatus"] is None
     assert item["operationalStatus"] == "ACTIVE"
+
+
+def test_normalize_satcat_tiny_period_is_not_leo() -> None:
+    # 1440 / 1e-320 overflows to inf (float division raises nothing),
+    # and orbit_class maps inf to LEO: a nonsense period used to label
+    # the record LEO. An overflowing mean motion is no data, so the
+    # record falls back to OTHER; the raw period itself is kept.
+    item = normalize_satcat(satcat_record(PERIOD="1e-320"))
+    assert item["orbitalPeriodMinutes"] == 1e-320
+    assert item["orbitClass"] == "OTHER"
 
 
 def test_object_type_and_status_classification() -> None:
@@ -971,4 +991,33 @@ def test_disk_cache_rejects_non_dict_data_sources(tmp_path, monkeypatch) -> None
     assert main.read_disk_cache() is None
     record["dataSources"] = {"orbit": "space-track"}
     cache_file.write_text(json.dumps({"schemaVersion": main.CACHE_SCHEMA_VERSION, "satellites": [record], "updatedAt": "2026-08-05T12:00:00+00:00", "upstream": "spacetrack"}), encoding="utf-8")
+    assert main.read_disk_cache() is not None
+
+
+def test_disk_cache_rejects_non_string_name_operator_orbit(tmp_path, monkeypatch) -> None:
+    # Same class as the dataSources fix: a hand-seeded record with a
+    # non-string name passed validation, then the /satellites search
+    # filter called .casefold() on it and 500ed (the operator/orbit
+    # filters call .lower()). It reads as a miss now, so the catalog
+    # re-syncs instead of serving a 500. A record missing those fields
+    # entirely is still fine — the filters default them to "".
+    cache_file = tmp_path / "active-satellites.json"
+    monkeypatch.setattr(main, "CACHE_FILE", cache_file)
+    record = normalize({
+        "OBJECT_NAME": "SARAMAGO",
+        "OBJECT_ID": "2026-999A",
+        "NORAD_CAT_ID": 100123,
+        "EPOCH": "2026-08-01T00:00:00Z",
+        "MEAN_MOTION": 15.1,
+        "OBJECT_TYPE": "PAYLOAD",
+    }, "space-track")
+    for field in ("name", "operator", "orbit"):
+        bad = dict(record)
+        bad[field] = 123
+        cache_file.write_text(json.dumps({"schemaVersion": main.CACHE_SCHEMA_VERSION, "satellites": [bad], "updatedAt": "2026-08-05T12:00:00+00:00", "upstream": "spacetrack"}), encoding="utf-8")
+        assert main.read_disk_cache() is None
+    sparse = dict(record)
+    for field in ("name", "operator", "orbit"):
+        sparse.pop(field, None)
+    cache_file.write_text(json.dumps({"schemaVersion": main.CACHE_SCHEMA_VERSION, "satellites": [sparse], "updatedAt": "2026-08-05T12:00:00+00:00", "upstream": "spacetrack"}), encoding="utf-8")
     assert main.read_disk_cache() is not None

@@ -1,6 +1,7 @@
 import calendar
 import json
 import logging
+import math
 import re
 import time
 import csv
@@ -267,6 +268,12 @@ def normalize_satcat(entry: dict[str, Any]) -> dict[str, Any]:
     status = operational_status(entry.get("OPS_STATUS_CODE"), decay_date)
     period = optional_float(entry.get("PERIOD"))
     mean_motion = 1440 / period if period and period > 0 else None
+    # A denormal-tiny period overflows the division to inf (no exception
+    # for float division), and orbit_class maps inf to LEO: a nonsense
+    # period must not label the record LEO. An overflowing mean motion
+    # is no data, like the non-finite values optional_float rejects.
+    if mean_motion is not None and not math.isfinite(mean_motion):
+        mean_motion = None
     catalog_type = object_type(entry.get("OBJECT_TYPE"))
     data_status = (optional_str(entry.get("DATA_STATUS_CODE")) or "").strip() or None
     return {
@@ -370,7 +377,11 @@ def normalize_satnogs(entry: dict[str, Any]) -> dict[str, Any]:
     line2 = str(entry.get("tle2", ""))
     if len(line1) < 69 or len(line2) < 63:
         raise ValueError("Invalid SatNOGS TLE record")
-    name = (optional_str(entry.get("tle0")) or "Unknown satellite").removeprefix("0 ").strip()
+    # The "0 " prefix strip and .strip() run after the fallback, so a
+    # tle0 of "0 " (or all whitespace) used to produce an empty name
+    # served as "". Re-apply the fallback: an empty-after-cleaning name
+    # is absent, like the non-string case above.
+    name = (optional_str(entry.get("tle0")) or "Unknown satellite").removeprefix("0 ").strip() or "Unknown satellite"
     norad_id = _tle_int(str(entry.get("norad_cat_id") or line1[2:7]))
     mean_motion = _tle_float(line2[52:63])
     slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-") or "satellite"
@@ -416,10 +427,18 @@ def _valid_orbital_record(item: Any) -> bool:
     validation and 500ed that endpoint — same class as the catalog-side
     #93 fix. A missing dataSources is fine (the spread defaults to an
     empty dict); a present-but-not-a-dict one is not."""
+    # The /satellites filters call .casefold() on name and .lower() on
+    # operator/orbit, so a hand-seeded record with a non-string value
+    # in one of those fields passed validation and 500ed the endpoint
+    # — same class as the dataSources fix above. normalize() always
+    # writes them as strings, so a present-but-not-a-string value is
+    # corrupt; a missing one is fine (the filters default it to "").
     return (isinstance(item, dict)
             and isinstance(item.get("noradId"), int)
             and not isinstance(item.get("noradId"), bool)
             and "objectType" in item
+            and all(item.get(field) is None or isinstance(item.get(field), str)
+                    for field in ("name", "operator", "orbit"))
             and (item.get("dataSources") is None
                  or isinstance(item.get("dataSources"), dict)))
 
