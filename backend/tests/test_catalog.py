@@ -982,3 +982,31 @@ def test_disk_cache_rejects_non_dict_data_sources(tmp_path, monkeypatch) -> None
     record["dataSources"] = {"orbit": "space-track"}
     cache_file.write_text(json.dumps({"schemaVersion": main.CACHE_SCHEMA_VERSION, "satellites": [record], "updatedAt": "2026-08-05T12:00:00+00:00", "upstream": "spacetrack"}), encoding="utf-8")
     assert main.read_disk_cache() is not None
+
+def test_disk_cache_rejects_non_string_name_operator_orbit(tmp_path, monkeypatch) -> None:
+    # Same class as the dataSources fix: a hand-seeded record with a
+    # non-string name passed validation, then the /satellites search
+    # filter called .casefold() on it and 500ed (the operator/orbit
+    # filters call .lower()). It reads as a miss now, so the catalog
+    # re-syncs instead of serving a 500. A record missing those fields
+    # entirely is still fine — the filters default them to "".
+    cache_file = tmp_path / "active-satellites.json"
+    monkeypatch.setattr(main, "CACHE_FILE", cache_file)
+    record = normalize({
+        "OBJECT_NAME": "SARAMAGO",
+        "OBJECT_ID": "2026-999A",
+        "NORAD_CAT_ID": 100123,
+        "EPOCH": "2026-08-01T00:00:00Z",
+        "MEAN_MOTION": 15.1,
+        "OBJECT_TYPE": "PAYLOAD",
+    }, "space-track")
+    for field in ("name", "operator", "orbit"):
+        bad = dict(record)
+        bad[field] = 123
+        cache_file.write_text(json.dumps({"schemaVersion": main.CACHE_SCHEMA_VERSION, "satellites": [bad], "updatedAt": "2026-08-05T12:00:00+00:00", "upstream": "spacetrack"}), encoding="utf-8")
+        assert main.read_disk_cache() is None
+    sparse = dict(record)
+    for field in ("name", "operator", "orbit"):
+        sparse.pop(field, None)
+    cache_file.write_text(json.dumps({"schemaVersion": main.CACHE_SCHEMA_VERSION, "satellites": [sparse], "updatedAt": "2026-08-05T12:00:00+00:00", "upstream": "spacetrack"}), encoding="utf-8")
+    assert main.read_disk_cache() is not None

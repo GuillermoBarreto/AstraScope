@@ -423,10 +423,18 @@ def _valid_orbital_record(item: Any) -> bool:
     validation and 500ed that endpoint — same class as the catalog-side
     #93 fix. A missing dataSources is fine (the spread defaults to an
     empty dict); a present-but-not-a-dict one is not."""
+    # The /satellites filters call .casefold() on name and .lower() on
+    # operator/orbit, so a hand-seeded record with a non-string value
+    # in one of those fields passed validation and 500ed the endpoint
+    # — same class as the dataSources fix above. normalize() always
+    # writes them as strings, so a present-but-not-a-string value is
+    # corrupt; a missing one is fine (the filters default it to "").
     return (isinstance(item, dict)
             and isinstance(item.get("noradId"), int)
             and not isinstance(item.get("noradId"), bool)
             and "objectType" in item
+            and all(item.get(field) is None or isinstance(item.get(field), str)
+                    for field in ("name", "operator", "orbit"))
             and (item.get("dataSources") is None
                  or isinstance(item.get("dataSources"), dict)))
 
