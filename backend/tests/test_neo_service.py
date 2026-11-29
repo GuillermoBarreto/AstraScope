@@ -301,6 +301,23 @@ def test_normalize_neo_skips_unparseable_dates() -> None:
     assert item.closeApproachDate == "2026-08-08"
 
 
+def test_normalize_neo_tolerates_whitespace_padded_approach_date() -> None:
+    # strptime rejects surrounding whitespace, so a padded date used to
+    # drop the whole approach — and the object with it when it was the
+    # only one. The date is stripped before parsing and normalized to
+    # zero-padded ISO, like every other approach date.
+    payload = _payload(close_approach_data=[
+        {"close_approach_date": " 2026-09-02 ",
+         "close_approach_date_full": "2026-Sep-02 12:00",
+         "relative_velocity": {"kilometers_per_second": "12.5"},
+         "miss_distance": {"kilometers": "384400", "lunar": "1.0"},
+         "orbiting_body": "Earth"},
+    ])
+    item = normalize_neo(payload)
+    assert item is not None
+    assert item.closeApproachDate == "2026-09-02"
+
+
 def test_fetch_neos_caps_days_at_nasa_seven_day_max(monkeypatch) -> None:
     # Issue #101: NASA's feed endpoint rejects windows over 7 days, so
     # the service clamps the window instead of asking for a range

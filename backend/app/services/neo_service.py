@@ -42,8 +42,12 @@ def normalize_neo(entry: dict[str, Any]) -> NearEarthObject | None:
         raw_date = optional_str(a.get("close_approach_date"))
         if not raw_date:
             continue
+        # strptime rejects surrounding whitespace, so a padded date
+        # (" 2026-09-02 ") used to drop the whole approach — and the
+        # object with it when it was the only one. Strip it first, the
+        # way normalize_fireball strips its timestamps.
         try:
-            parsed = datetime.strptime(raw_date, "%Y-%m-%d").date()
+            parsed = datetime.strptime(raw_date.strip(), "%Y-%m-%d").date()
         except ValueError:
             continue
         dated.append((parsed, a))
