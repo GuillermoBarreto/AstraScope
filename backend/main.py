@@ -267,7 +267,10 @@ def normalize_satcat(entry: dict[str, Any]) -> dict[str, Any]:
     # used to be str()-coerced into a literal "{...}" name, owner, or
     # launch site in the public catalog. A value of the wrong type is
     # absent, not coerced.
-    name = (optional_str(entry.get("OBJECT_NAME")) or "Unknown object").strip()
+    # Strip before the fallback: the old order stripped after it, so a
+    # whitespace-only name became "" and was served as a blank catalog
+    # entry instead of "Unknown object".
+    name = (optional_str(entry.get("OBJECT_NAME")) or "").strip() or "Unknown object"
     decay_date = (optional_str(entry.get("DECAY_DATE")) or "").strip() or None
     status = operational_status(entry.get("OPS_STATUS_CODE"), decay_date)
     period = optional_float(entry.get("PERIOD"))

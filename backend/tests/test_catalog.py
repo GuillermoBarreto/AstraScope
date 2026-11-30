@@ -138,6 +138,16 @@ def test_normalize_satcat_treats_non_string_fields_as_absent() -> None:
     assert item["operationalStatus"] == "ACTIVE"
 
 
+def test_normalize_satcat_treats_whitespace_only_name_as_absent() -> None:
+    # The strip runs after the fallback, so a whitespace-only OBJECT_NAME
+    # used to strip to "" and be served as a blank catalog entry instead
+    # of "Unknown object". Strip first, then fall back.
+    item = normalize_satcat(satcat_record(OBJECT_NAME="   "))
+    assert item["name"] == "Unknown object"
+    item = normalize_satcat(satcat_record(OBJECT_NAME="  ISS (ZARYA)  "))
+    assert item["name"] == "ISS (ZARYA)"
+
+
 def test_normalize_satcat_tiny_period_is_not_leo() -> None:
     # 1440 / 1e-320 overflows to inf (float division raises nothing),
     # and orbit_class maps inf to LEO: a nonsense period used to label
