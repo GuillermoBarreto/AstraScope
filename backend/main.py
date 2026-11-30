@@ -228,13 +228,19 @@ def normalize(entry: dict[str, Any], orbit_source: str = "celestrak-gp") -> dict
     # maps 1.0 to GEO, which would mislabel records with no orbital data.
     # 0 maps to "OTHER".
     mean_motion = _gp_float(entry.get("MEAN_MOTION"))
+    # Same strip-then-fallback as the name above: a whitespace-only
+    # OBJECT_ID, EPOCH, or COUNTRY_CODE is truthy, so it used to sail
+    # past the falsy fallbacks and get served as "   ".
+    object_id = (optional_str(entry.get("OBJECT_ID")) or "").strip()
+    epoch = (optional_str(entry.get("EPOCH")) or "").strip()
+    country_code = (optional_str(entry.get("COUNTRY_CODE")) or "").strip() or "Unknown"
     slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-") or "satellite"
     return enrich_satellite({
         "id": f"{slug}-{norad_id}",
         "name": name,
         "noradId": norad_id,
-        "objectId": optional_str(entry.get("OBJECT_ID")) or "unknown",
-        "epoch": optional_str(entry.get("EPOCH")) or "",
+        "objectId": object_id or "unknown",
+        "epoch": epoch,
         "inclination": _gp_float(entry.get("INCLINATION")),
         "raan": _gp_float(entry.get("RA_OF_ASC_NODE")),
         "eccentricity": _gp_float(entry.get("ECCENTRICITY")),
@@ -248,12 +254,12 @@ def normalize(entry: dict[str, Any], orbit_source: str = "celestrak-gp") -> dict
         "operator": identify_operator(name),
         "orbit": orbit_class(mean_motion),
         "purpose": identify_purpose(name),
-        "countryCode": optional_str(entry.get("COUNTRY_CODE")) or "Unknown",
-        "internationalDesignator": optional_str(entry.get("OBJECT_ID")) or None,
+        "countryCode": country_code,
+        "internationalDesignator": object_id or None,
         "objectType": object_type(entry.get("OBJECT_TYPE", "PAYLOAD")),
         "operationalStatus": operational_status(entry.get("OPS_STATUS_CODE"), entry.get("DECAY_DATE")),
         "hasOrbitalData": True,
-        "orbitalDataUpdatedAt": optional_str(entry.get("EPOCH")) or "",
+        "orbitalDataUpdatedAt": epoch,
         "dataSources": {"orbit": orbit_source},
         "dataQuality": "provider-supplied",
     })

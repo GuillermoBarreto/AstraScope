@@ -930,6 +930,39 @@ def test_gp_normalization_treats_whitespace_only_name_as_absent() -> None:
     assert item["name"] == "ISS (ZARYA)"
 
 
+def test_gp_normalization_treats_whitespace_only_string_fields_as_absent() -> None:
+    # The name got the strip treatment, but the other GP string fields
+    # didn't: a whitespace-only OBJECT_ID, EPOCH, or COUNTRY_CODE is
+    # truthy, so it sailed past the falsy fallbacks and was served as
+    # "   " (objectId, internationalDesignator, epoch, countryCode).
+    item = normalize({
+        "OBJECT_NAME": "ISS (ZARYA)",
+        "OBJECT_ID": "   ",
+        "NORAD_CAT_ID": 25544,
+        "EPOCH": "   ",
+        "COUNTRY_CODE": "   ",
+        "MEAN_MOTION": 15.5,
+    })
+    assert item["objectId"] == "unknown"
+    assert item["internationalDesignator"] is None
+    assert item["epoch"] == ""
+    assert item["orbitalDataUpdatedAt"] == ""
+    assert item["countryCode"] == "Unknown"
+    # Padded-but-real values are stripped, not served with the padding.
+    item = normalize({
+        "OBJECT_NAME": "ISS (ZARYA)",
+        "OBJECT_ID": "  1998-067A  ",
+        "NORAD_CAT_ID": 25544,
+        "EPOCH": "  2026-08-01T00:00:00Z  ",
+        "COUNTRY_CODE": "  US  ",
+        "MEAN_MOTION": 15.5,
+    })
+    assert item["objectId"] == "1998-067A"
+    assert item["internationalDesignator"] == "1998-067A"
+    assert item["epoch"] == "2026-08-01T00:00:00Z"
+    assert item["countryCode"] == "US"
+
+
 def test_normalize_rejects_non_finite_and_garbage_floats() -> None:
     # Issue #73: normalize() called float() directly, so "inf"/"nan"
     # sailed into the catalog (breaking JSON output and numeric filters)
