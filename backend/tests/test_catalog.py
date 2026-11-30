@@ -897,6 +897,29 @@ def test_gp_normalization_treats_non_string_fields_as_absent() -> None:
     assert item["id"] == "unknown-satellite-25544"
 
 
+def test_gp_normalization_treats_whitespace_only_name_as_absent() -> None:
+    # A whitespace-only OBJECT_NAME is truthy, so it used to be served as
+    # the satellite name (with a "satellite-<norad>" slug id) instead of
+    # falling back — the same shape the SatNOGS tle0 and NEO name fixes
+    # already closed in their own normalizers.
+    item = normalize({
+        "OBJECT_NAME": "   ",
+        "OBJECT_ID": "2026-001A",
+        "NORAD_CAT_ID": 25544,
+        "MEAN_MOTION": 15.5,
+    })
+    assert item["name"] == "Unknown satellite"
+    assert item["id"] == "unknown-satellite-25544"
+    # A padded-but-real name is stripped, not served with the padding.
+    item = normalize({
+        "OBJECT_NAME": "  ISS (ZARYA)  ",
+        "OBJECT_ID": "1998-067A",
+        "NORAD_CAT_ID": 25544,
+        "MEAN_MOTION": 15.5,
+    })
+    assert item["name"] == "ISS (ZARYA)"
+
+
 def test_normalize_rejects_non_finite_and_garbage_floats() -> None:
     # Issue #73: normalize() called float() directly, so "inf"/"nan"
     # sailed into the catalog (breaking JSON output and numeric filters)

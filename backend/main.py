@@ -218,7 +218,11 @@ def normalize(entry: dict[str, Any], orbit_source: str = "celestrak-gp") -> dict
     # str() on a dict/list makes a "{...}" garbage name — so a value of
     # the wrong type is absent here too, like optional_str already does
     # for the NeoWs normalizer (issue #69 family).
-    name = optional_str(entry.get("OBJECT_NAME")) or "Unknown satellite"
+    # A whitespace-only name is absent, not a name: "   " is truthy, so
+    # it used to be served as the satellite name (with a "satellite"
+    # slug id) instead of falling back — the same shape the SatNOGS tle0
+    # and NEO name fixes already closed in their own normalizers.
+    name = (optional_str(entry.get("OBJECT_NAME")) or "").strip() or "Unknown satellite"
     norad_id = _gp_int(entry.get("NORAD_CAT_ID"))
     # A missing/zero mean motion must not fall through to 1.0: orbit_class()
     # maps 1.0 to GEO, which would mislabel records with no orbital data.
