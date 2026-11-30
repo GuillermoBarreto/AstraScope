@@ -333,6 +333,32 @@ def test_normalize_neo_treats_whitespace_only_id_and_name_as_absent() -> None:
     assert item.id == "3542519"
 
 
+def test_normalize_neo_treats_whitespace_only_display_strings_as_absent() -> None:
+    # The id, name, and approach date in this function already strip,
+    # but the remaining display strings go through optional_str, which
+    # returns a whitespace-only string as-is — so "   " was served as
+    # the approach datetime, orbiting body, and JPL url.
+    payload = _payload(nasa_jpl_url="   ")
+    approach = payload["close_approach_data"][0]
+    approach["close_approach_date_full"] = "   "
+    approach["orbiting_body"] = "   "
+    item = normalize_neo(payload)
+    assert item is not None
+    assert item.closeApproachDateTime is None
+    assert item.orbitingBody is None
+    assert item.nasaJplUrl is None
+    # Padded-but-real values are stripped, not served with the padding.
+    payload = _payload(nasa_jpl_url="  https://example.invalid/x  ")
+    approach = payload["close_approach_data"][0]
+    approach["close_approach_date_full"] = "  2026-Aug-08 12:00  "
+    approach["orbiting_body"] = "  Earth  "
+    item = normalize_neo(payload)
+    assert item is not None
+    assert item.closeApproachDateTime == "2026-Aug-08 12:00"
+    assert item.orbitingBody == "Earth"
+    assert item.nasaJplUrl == "https://example.invalid/x"
+
+
 def test_fetch_neos_caps_days_at_nasa_seven_day_max(monkeypatch) -> None:
     # Issue #101: NASA's feed endpoint rejects windows over 7 days, so
     # the service clamps the window instead of asking for a range

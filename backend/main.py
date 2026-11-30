@@ -218,19 +218,29 @@ def normalize(entry: dict[str, Any], orbit_source: str = "celestrak-gp") -> dict
     # str() on a dict/list makes a "{...}" garbage name — so a value of
     # the wrong type is absent here too, like optional_str already does
     # for the NeoWs normalizer (issue #69 family).
-    name = optional_str(entry.get("OBJECT_NAME")) or "Unknown satellite"
+    # A whitespace-only name is absent, not a name: "   " is truthy, so
+    # it used to be served as the satellite name (with a "satellite"
+    # slug id) instead of falling back — the same shape the SatNOGS tle0
+    # and NEO name fixes already closed in their own normalizers.
+    name = (optional_str(entry.get("OBJECT_NAME")) or "").strip() or "Unknown satellite"
     norad_id = _gp_int(entry.get("NORAD_CAT_ID"))
     # A missing/zero mean motion must not fall through to 1.0: orbit_class()
     # maps 1.0 to GEO, which would mislabel records with no orbital data.
     # 0 maps to "OTHER".
     mean_motion = _gp_float(entry.get("MEAN_MOTION"))
+    # Same strip-then-fallback as the name above: a whitespace-only
+    # OBJECT_ID, EPOCH, or COUNTRY_CODE is truthy, so it used to sail
+    # past the falsy fallbacks and get served as "   ".
+    object_id = (optional_str(entry.get("OBJECT_ID")) or "").strip()
+    epoch = (optional_str(entry.get("EPOCH")) or "").strip()
+    country_code = (optional_str(entry.get("COUNTRY_CODE")) or "").strip() or "Unknown"
     slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-") or "satellite"
     return enrich_satellite({
         "id": f"{slug}-{norad_id}",
         "name": name,
         "noradId": norad_id,
-        "objectId": optional_str(entry.get("OBJECT_ID")) or "unknown",
-        "epoch": optional_str(entry.get("EPOCH")) or "",
+        "objectId": object_id or "unknown",
+        "epoch": epoch,
         "inclination": _gp_float(entry.get("INCLINATION")),
         "raan": _gp_float(entry.get("RA_OF_ASC_NODE")),
         "eccentricity": _gp_float(entry.get("ECCENTRICITY")),
@@ -244,12 +254,12 @@ def normalize(entry: dict[str, Any], orbit_source: str = "celestrak-gp") -> dict
         "operator": identify_operator(name),
         "orbit": orbit_class(mean_motion),
         "purpose": identify_purpose(name),
-        "countryCode": optional_str(entry.get("COUNTRY_CODE")) or "Unknown",
-        "internationalDesignator": optional_str(entry.get("OBJECT_ID")) or None,
+        "countryCode": country_code,
+        "internationalDesignator": object_id or None,
         "objectType": object_type(entry.get("OBJECT_TYPE", "PAYLOAD")),
         "operationalStatus": operational_status(entry.get("OPS_STATUS_CODE"), entry.get("DECAY_DATE")),
         "hasOrbitalData": True,
-        "orbitalDataUpdatedAt": optional_str(entry.get("EPOCH")) or "",
+        "orbitalDataUpdatedAt": epoch,
         "dataSources": {"orbit": orbit_source},
         "dataQuality": "provider-supplied",
     })
@@ -263,7 +273,10 @@ def normalize_satcat(entry: dict[str, Any]) -> dict[str, Any]:
     # used to be str()-coerced into a literal "{...}" name, owner, or
     # launch site in the public catalog. A value of the wrong type is
     # absent, not coerced.
-    name = (optional_str(entry.get("OBJECT_NAME")) or "Unknown object").strip()
+    # Strip before the fallback: the old order stripped after it, so a
+    # whitespace-only name became "" and was served as a blank catalog
+    # entry instead of "Unknown object".
+    name = (optional_str(entry.get("OBJECT_NAME")) or "").strip() or "Unknown object"
     decay_date = (optional_str(entry.get("DECAY_DATE")) or "").strip() or None
     status = operational_status(entry.get("OPS_STATUS_CODE"), decay_date)
     period = optional_float(entry.get("PERIOD"))

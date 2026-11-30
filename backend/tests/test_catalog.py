@@ -138,6 +138,16 @@ def test_normalize_satcat_treats_non_string_fields_as_absent() -> None:
     assert item["operationalStatus"] == "ACTIVE"
 
 
+def test_normalize_satcat_treats_whitespace_only_name_as_absent() -> None:
+    # The strip runs after the fallback, so a whitespace-only OBJECT_NAME
+    # used to strip to "" and be served as a blank catalog entry instead
+    # of "Unknown object". Strip first, then fall back.
+    item = normalize_satcat(satcat_record(OBJECT_NAME="   "))
+    assert item["name"] == "Unknown object"
+    item = normalize_satcat(satcat_record(OBJECT_NAME="  ISS (ZARYA)  "))
+    assert item["name"] == "ISS (ZARYA)"
+
+
 def test_normalize_satcat_tiny_period_is_not_leo() -> None:
     # 1440 / 1e-320 overflows to inf (float division raises nothing),
     # and orbit_class maps inf to LEO: a nonsense period used to label
@@ -895,6 +905,62 @@ def test_gp_normalization_treats_non_string_fields_as_absent() -> None:
     assert item["internationalDesignator"] is None
     assert item["orbitalDataUpdatedAt"] == ""
     assert item["id"] == "unknown-satellite-25544"
+
+
+def test_gp_normalization_treats_whitespace_only_name_as_absent() -> None:
+    # A whitespace-only OBJECT_NAME is truthy, so it used to be served as
+    # the satellite name (with a "satellite-<norad>" slug id) instead of
+    # falling back — the same shape the SatNOGS tle0 and NEO name fixes
+    # already closed in their own normalizers.
+    item = normalize({
+        "OBJECT_NAME": "   ",
+        "OBJECT_ID": "2026-001A",
+        "NORAD_CAT_ID": 25544,
+        "MEAN_MOTION": 15.5,
+    })
+    assert item["name"] == "Unknown satellite"
+    assert item["id"] == "unknown-satellite-25544"
+    # A padded-but-real name is stripped, not served with the padding.
+    item = normalize({
+        "OBJECT_NAME": "  ISS (ZARYA)  ",
+        "OBJECT_ID": "1998-067A",
+        "NORAD_CAT_ID": 25544,
+        "MEAN_MOTION": 15.5,
+    })
+    assert item["name"] == "ISS (ZARYA)"
+
+
+def test_gp_normalization_treats_whitespace_only_string_fields_as_absent() -> None:
+    # The name got the strip treatment, but the other GP string fields
+    # didn't: a whitespace-only OBJECT_ID, EPOCH, or COUNTRY_CODE is
+    # truthy, so it sailed past the falsy fallbacks and was served as
+    # "   " (objectId, internationalDesignator, epoch, countryCode).
+    item = normalize({
+        "OBJECT_NAME": "ISS (ZARYA)",
+        "OBJECT_ID": "   ",
+        "NORAD_CAT_ID": 25544,
+        "EPOCH": "   ",
+        "COUNTRY_CODE": "   ",
+        "MEAN_MOTION": 15.5,
+    })
+    assert item["objectId"] == "unknown"
+    assert item["internationalDesignator"] is None
+    assert item["epoch"] == ""
+    assert item["orbitalDataUpdatedAt"] == ""
+    assert item["countryCode"] == "Unknown"
+    # Padded-but-real values are stripped, not served with the padding.
+    item = normalize({
+        "OBJECT_NAME": "ISS (ZARYA)",
+        "OBJECT_ID": "  1998-067A  ",
+        "NORAD_CAT_ID": 25544,
+        "EPOCH": "  2026-08-01T00:00:00Z  ",
+        "COUNTRY_CODE": "  US  ",
+        "MEAN_MOTION": 15.5,
+    })
+    assert item["objectId"] == "1998-067A"
+    assert item["internationalDesignator"] == "1998-067A"
+    assert item["epoch"] == "2026-08-01T00:00:00Z"
+    assert item["countryCode"] == "US"
 
 
 def test_normalize_rejects_non_finite_and_garbage_floats() -> None:

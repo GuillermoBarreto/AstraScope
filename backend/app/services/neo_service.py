@@ -91,20 +91,28 @@ def normalize_neo(entry: dict[str, Any]) -> NearEarthObject | None:
     # so a string-valued flag from upstream used to mark an asteroid
     # hazardous. Same stance as optional_str/optional_float — a value of
     # the wrong type is absent, not coerced.
+    # The id, name, and approach date above already strip, but these
+    # display strings went through optional_str, which returns a
+    # whitespace-only string as-is — so "   " was served as the approach
+    # datetime, orbiting body, and JPL url. Strip them and treat blank
+    # as absent, the same way.
+    nasa_jpl_url = (optional_str(entry.get("nasa_jpl_url")) or "").strip() or None
+    approach_date_time = (optional_str(approach.get("close_approach_date_full")) or "").strip() or None
+    orbiting_body = (optional_str(approach.get("orbiting_body")) or "").strip() or None
     raw_hazardous = entry.get("is_potentially_hazardous_asteroid")
     return NearEarthObject(
         id=neo_id,
         name=raw_name or "Unnamed object",
-        nasaJplUrl=optional_str(entry.get("nasa_jpl_url")),
+        nasaJplUrl=nasa_jpl_url,
         estimatedDiameterMinKm=optional_float(diameter.get("estimated_diameter_min")),
         estimatedDiameterMaxKm=optional_float(diameter.get("estimated_diameter_max")),
         potentiallyHazardous=raw_hazardous is True,
         closeApproachDate=approach_date,
-        closeApproachDateTime=optional_str(approach.get("close_approach_date_full")),
+        closeApproachDateTime=approach_date_time,
         relativeVelocityKmS=optional_float(velocity.get("kilometers_per_second")),
         missDistanceKm=optional_float(distance.get("kilometers")),
         missDistanceLunar=optional_float(distance.get("lunar")),
-        orbitingBody=optional_str(approach.get("orbiting_body")),
+        orbitingBody=orbiting_body,
     )
 
 
