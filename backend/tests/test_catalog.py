@@ -863,6 +863,23 @@ def test_normalize_satnogs_parses_tle_drag_terms() -> None:
     assert satellite["meanMotionDdot"] == 0.0
 
 
+def test_normalize_satnogs_rejects_non_finite_tle_floats() -> None:
+    # A "nan"/"inf" in a fixed-width numeric slot parses fine with
+    # float(), but it is not a measurement: serving it would break
+    # strict JSON serialization of the feed (NaN is not JSON) and an
+    # inf mean motion used to mislabel the record LEO. A non-finite
+    # value is a malformed record, so it is rejected like any other
+    # unparseable TLE field and the per-record skip drops it.
+    tle2_nan_mean_motion = ISS["tle2"][:52] + "        nan" + ISS["tle2"][63:]
+    with pytest.raises(ValueError, match="Invalid SatNOGS TLE record"):
+        normalize_satnogs({**ISS, "tle2": tle2_nan_mean_motion})
+    tle2_inf_inclination = ISS["tle2"][:8] + "     inf" + ISS["tle2"][16:]
+    with pytest.raises(ValueError, match="Invalid SatNOGS TLE record"):
+        normalize_satnogs({**ISS, "tle2": tle2_inf_inclination})
+    # A finite value in the same slots still normalizes.
+    assert normalize_satnogs(ISS)["meanMotion"] == pytest.approx(15.49313226578933)
+
+
 def test_gp_normalization_null_fields_use_fallbacks_not_none_string() -> None:
     # An explicit null used to bypass the missing-key defaults, so a
     # record with OBJECT_NAME null was literally named "None".
