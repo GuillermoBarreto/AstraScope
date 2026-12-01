@@ -140,7 +140,13 @@ def object_type(value: Any) -> str:
 
 
 def operational_status(code: Any, decay_date: Any = None) -> str:
-    if decay_date:
+    # A decay date of the wrong type is absent, not a decay: a dict,
+    # number, or list is truthy, so it used to mark the record DECAYED
+    # even though no decay date was ever given. Same for a
+    # whitespace-only string — the SATCAT normalizer already strips
+    # its decay date before calling, so the GP path disagreed with it
+    # on the same input. Only a non-blank string counts as a decay.
+    if isinstance(decay_date, str) and decay_date.strip():
         return "DECAYED"
     normalized = str(code or "").strip().upper()
     if normalized in {"+", "P", "B", "S", "X"}:
@@ -326,11 +332,23 @@ def _tle_int(text: str) -> int:
 
 
 def _tle_float(text: str) -> float:
-    """Parse a TLE numeric field, raising a clear error on malformed data."""
+    """Parse a TLE numeric field, raising a clear error on malformed data.
+
+    A "nan"/"inf" in a fixed-width numeric slot parses fine with float(),
+    but it is not a measurement: serving it would break strict JSON
+    serialization of the feed (the GP path's optional_float already
+    rejects non-finite values for the same reason) and mislabel the
+    orbit — an inf mean motion reads as LEO. A non-finite value is a
+    malformed record, so the per-record skip in the SatNOGS fetcher
+    drops it instead.
+    """
     try:
-        return float(text)
+        value = float(text)
     except (TypeError, ValueError) as exc:
         raise ValueError("Invalid SatNOGS TLE record") from exc
+    if not math.isfinite(value):
+        raise ValueError("Invalid SatNOGS TLE record")
+    return value
 
 
 def _tle_scientific(text: str) -> float:
