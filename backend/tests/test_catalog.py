@@ -880,6 +880,32 @@ def test_normalize_satnogs_rejects_non_finite_tle_floats() -> None:
     assert normalize_satnogs(ISS)["meanMotion"] == pytest.approx(15.49313226578933)
 
 
+def test_gp_decay_date_must_be_a_real_date_string() -> None:
+    # A decay date of the wrong type is absent, not a decay: a dict,
+    # number, or list DECAY_DATE is truthy, so the GP normalizer used
+    # to mark the record DECAYED even though no decay date was given —
+    # and a whitespace-only string did the same. The SATCAT normalizer
+    # already strips its decay date before calling operational_status,
+    # so the two paths disagreed on the same input. Only a non-blank
+    # string counts as a decay.
+    base = {
+        "OBJECT_NAME": "ISS (ZARYA)",
+        "OBJECT_ID": "1998-067A",
+        "NORAD_CAT_ID": 25544,
+        "EPOCH": "2026-08-01T00:00:00Z",
+        "MEAN_MOTION": 15.5,
+        "OPS_STATUS_CODE": "+",
+    }
+    for bad_decay in ({"date": "2020-01-01"}, 20200101, ["2020-01-01"], "   "):
+        assert normalize({**base, "DECAY_DATE": bad_decay})["operationalStatus"] == "ACTIVE"
+    assert operational_status("+", {"date": "2020-01-01"}) == "ACTIVE"
+    assert operational_status("+", "   ") == "ACTIVE"
+    # A real decay date still decays, and a missing one still does not.
+    assert normalize({**base, "DECAY_DATE": "2020-01-01"})["operationalStatus"] == "DECAYED"
+    assert normalize({**base, "DECAY_DATE": None})["operationalStatus"] == "ACTIVE"
+    assert operational_status("+", "2020-01-01") == "DECAYED"
+
+
 def test_gp_normalization_null_fields_use_fallbacks_not_none_string() -> None:
     # An explicit null used to bypass the missing-key defaults, so a
     # record with OBJECT_NAME null was literally named "None".

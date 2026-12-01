@@ -140,7 +140,13 @@ def object_type(value: Any) -> str:
 
 
 def operational_status(code: Any, decay_date: Any = None) -> str:
-    if decay_date:
+    # A decay date of the wrong type is absent, not a decay: a dict,
+    # number, or list is truthy, so it used to mark the record DECAYED
+    # even though no decay date was ever given. Same for a
+    # whitespace-only string — the SATCAT normalizer already strips
+    # its decay date before calling, so the GP path disagreed with it
+    # on the same input. Only a non-blank string counts as a decay.
+    if isinstance(decay_date, str) and decay_date.strip():
         return "DECAYED"
     normalized = str(code or "").strip().upper()
     if normalized in {"+", "P", "B", "S", "X"}:
