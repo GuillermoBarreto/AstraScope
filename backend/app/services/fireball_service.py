@@ -72,6 +72,17 @@ def normalize_fireball(fields: list[str], row: list[Any]) -> Fireball | None:
         latitude = -abs(latitude)
     if longitude is not None and _direction(record.get("lon-dir")) == "W":
         longitude = -abs(longitude)
+    # A latitude outside +/-90 or a longitude outside +/-180 is not a
+    # location: the feed occasionally carries a bad coordinate, and
+    # serving it plots the event off the map (issue #117). Treat the bad
+    # reading as no data, the way a missing coordinate already is — the
+    # location string and id suffix follow from None — instead of
+    # clamping it, which would invent a location. Checked after the
+    # direction flags, so a flagged value is judged as served.
+    if latitude is not None and not -90 <= latitude <= 90:
+        latitude = None
+    if longitude is not None and not -180 <= longitude <= 180:
+        longitude = None
     components = [optional_float(record.get(key)) for key in ("vx", "vy", "vz")]
     # The squares can overflow to inf when the components are huge but
     # finite (1e200 each): sqrt(inf) is inf, and an inf velocity breaks
