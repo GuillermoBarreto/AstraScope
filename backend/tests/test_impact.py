@@ -388,3 +388,34 @@ def test_fireball_normalization_tolerates_flag_case_and_whitespace() -> None:
     assert item is not None
     assert item.latitude == -10
     assert item.longitude == -20
+
+
+def test_fireball_out_of_range_coordinates_are_no_data() -> None:
+    # Issue #117: a latitude outside +/-90 or a longitude outside +/-180
+    # is not a location — the feed occasionally carries a bad coordinate,
+    # and serving it plots the event off the map. The bad reading is no
+    # data, the way a missing coordinate already is; the good one stays,
+    # and the id carries no coordinate suffix without a location.
+    fields = ["date", "lat", "lat-dir", "lon", "lon-dir", "alt", "energy", "impact-e", "vx", "vy", "vz"]
+    item = normalize_fireball(fields, ["2026-08-01 01:02:03", "200", "N", "20", "E", "30", "2.5", "0.1", "3", "4", "0"])
+    assert item is not None
+    assert item.latitude is None
+    assert item.longitude == 20
+    assert item.locationDescription is None
+    assert item.id == "2026-08-01T01-02-03"
+    # The range check runs after the direction flag, so a flagged value
+    # is judged as served: 200 S is -200, still out of range.
+    item = normalize_fireball(fields, ["2026-08-01 01:02:03", "200", "S", "20", "E", "30", "2.5", "0.1", "3", "4", "0"])
+    assert item is not None
+    assert item.latitude is None
+    item = normalize_fireball(fields, ["2026-08-01 01:02:03", "10", "N", "400", "E", "30", "2.5", "0.1", "3", "4", "0"])
+    assert item is not None
+    assert item.latitude == 10
+    assert item.longitude is None
+    assert item.locationDescription is None
+    # Boundary values are real locations: the poles and the antimeridian stay.
+    item = normalize_fireball(fields, ["2026-08-01 01:02:03", "90", "N", "180", "E", "30", "2.5", "0.1", "3", "4", "0"])
+    assert item is not None
+    assert item.latitude == 90
+    assert item.longitude == 180
+    assert item.locationDescription is not None
