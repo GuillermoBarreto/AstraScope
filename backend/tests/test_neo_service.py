@@ -359,6 +359,47 @@ def test_normalize_neo_treats_whitespace_only_display_strings_as_absent() -> Non
     assert item.nasaJplUrl == "https://example.invalid/x"
 
 
+def test_normalize_neo_treats_negative_magnitudes_as_no_data() -> None:
+    # Diameters, speed, and miss distances are magnitudes: a negative
+    # value from upstream is bad data, not a measurement. It reads as no
+    # data, the way out-of-range fireball coordinates already do — the
+    # record survives, just without that one number. Zero is not negative
+    # and still parses.
+    payload = _payload()
+    payload["estimated_diameter"]["kilometers"]["estimated_diameter_min"] = -0.1
+    payload["estimated_diameter"]["kilometers"]["estimated_diameter_max"] = -0.2
+    approach = payload["close_approach_data"][0]
+    approach["relative_velocity"]["kilometers_per_second"] = "-12.5"
+    approach["miss_distance"]["kilometers"] = "-384400"
+    approach["miss_distance"]["lunar"] = "-1.0"
+    item = normalize_neo(payload)
+    assert item is not None
+    assert item.estimatedDiameterMinKm is None
+    assert item.estimatedDiameterMaxKm is None
+    assert item.relativeVelocityKmS is None
+    assert item.missDistanceKm is None
+    assert item.missDistanceLunar is None
+    # A negative minimum alone leaves the maximum intact, and zero stays.
+    payload = _payload()
+    payload["estimated_diameter"]["kilometers"]["estimated_diameter_min"] = -0.1
+    payload["estimated_diameter"]["kilometers"]["estimated_diameter_max"] = 0
+    item = normalize_neo(payload)
+    assert item is not None
+    assert item.estimatedDiameterMinKm is None
+    assert item.estimatedDiameterMaxKm == 0
+
+
+def test_optional_non_negative_float() -> None:
+    from backend.app.core.parsing import optional_non_negative_float
+    assert optional_non_negative_float(-1) is None
+    assert optional_non_negative_float("-2.5") is None
+    assert optional_non_negative_float(0) == 0.0
+    assert optional_non_negative_float("2.5") == 2.5
+    assert optional_non_negative_float(None) is None
+    assert optional_non_negative_float("nan") is None
+    assert optional_non_negative_float(True) is None
+
+
 def test_fetch_neos_caps_days_at_nasa_seven_day_max(monkeypatch) -> None:
     # Issue #101: NASA's feed endpoint rejects windows over 7 days, so
     # the service clamps the window instead of asking for a range

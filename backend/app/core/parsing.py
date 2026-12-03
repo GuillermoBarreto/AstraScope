@@ -27,6 +27,19 @@ def optional_float(value: Any) -> float | None:
     return result
 
 
+def optional_non_negative_float(value: Any) -> float | None:
+    """Parse a value as a float that cannot be negative, else None.
+
+    Lengths, speeds, and distances are magnitudes: a negative diameter,
+    velocity, or miss distance from upstream is not a measurement, it is
+    bad data. It reads as "no data" here, the way optional_float already
+    treats NaN, inf, and garbage strings — the record survives, just
+    without that one number.
+    """
+    result = optional_float(value)
+    return result if result is None or result >= 0 else None
+
+
 def optional_str(value: Any) -> str | None:
     """Return ``value`` when it is a string, else None.
 
