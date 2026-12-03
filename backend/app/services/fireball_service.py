@@ -167,6 +167,13 @@ def _fetch_fireballs_cached(days: int, cache_window: int) -> list[Fireball]:
         # data, not a successful empty sync, and must surface as the
         # structured upstream error instead of a quiet empty feed.
         raise ValueError("JPL Fireball API returned malformed data")
+    if not all(isinstance(field, str) for field in fields):
+        # A non-string column name (a dict, a list) is not a column: the
+        # row mapping below builds a dict from fields, and an unhashable
+        # entry raises TypeError there — which the API layer does not
+        # catch, so one bad column header 500ed the whole feed instead
+        # of surfacing as the structured upstream error.
+        raise ValueError("JPL Fireball API returned malformed data")
     if count == 0:
         return []
     events = [
