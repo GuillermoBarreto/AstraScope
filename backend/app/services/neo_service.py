@@ -7,7 +7,7 @@ from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 from ..core.http import REQUEST_TIMEOUT_SECONDS, USER_AGENT, tls_context
-from ..core.parsing import optional_float, optional_str
+from ..core.parsing import optional_non_negative_float, optional_str
 from ..models.impact import NearEarthObject
 
 NEOWS_URL = "https://api.nasa.gov/neo/rest/v1/feed"
@@ -104,14 +104,18 @@ def normalize_neo(entry: dict[str, Any]) -> NearEarthObject | None:
         id=neo_id,
         name=raw_name or "Unnamed object",
         nasaJplUrl=nasa_jpl_url,
-        estimatedDiameterMinKm=optional_float(diameter.get("estimated_diameter_min")),
-        estimatedDiameterMaxKm=optional_float(diameter.get("estimated_diameter_max")),
+        # Diameters, speed, and miss distances are magnitudes: a negative
+        # one from upstream is bad data, not a measurement, so it reads as
+        # no data instead of being served (same stance as the fireball
+        # coordinates, which drop out-of-range readings to None).
+        estimatedDiameterMinKm=optional_non_negative_float(diameter.get("estimated_diameter_min")),
+        estimatedDiameterMaxKm=optional_non_negative_float(diameter.get("estimated_diameter_max")),
         potentiallyHazardous=raw_hazardous is True,
         closeApproachDate=approach_date,
         closeApproachDateTime=approach_date_time,
-        relativeVelocityKmS=optional_float(velocity.get("kilometers_per_second")),
-        missDistanceKm=optional_float(distance.get("kilometers")),
-        missDistanceLunar=optional_float(distance.get("lunar")),
+        relativeVelocityKmS=optional_non_negative_float(velocity.get("kilometers_per_second")),
+        missDistanceKm=optional_non_negative_float(distance.get("kilometers")),
+        missDistanceLunar=optional_non_negative_float(distance.get("lunar")),
         orbitingBody=orbiting_body,
     )
 

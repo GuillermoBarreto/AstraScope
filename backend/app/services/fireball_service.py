@@ -8,7 +8,7 @@ from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 from ..core.http import REQUEST_TIMEOUT_SECONDS, USER_AGENT, tls_context
-from ..core.parsing import optional_float
+from ..core.parsing import optional_float, optional_non_negative_float
 from ..models.impact import Fireball
 
 FIREBALL_URL = "https://ssd-api.jpl.nasa.gov/fireball.api"
@@ -28,8 +28,15 @@ TZ_SUFFIX = re.compile(r"(?:Z|[+-]\d{2}(?::?\d{2})?)$", re.IGNORECASE)
 def normalize_fireball(fields: list[str], row: list[Any]) -> Fireball | None:
     record = dict(zip(fields, row))
     timestamp = record.get("date")
-    energy = optional_float(record.get("energy"))
-    impact_energy = optional_float(record.get("impact-e"))
+    # Energy and impact energy are radiated energy: a negative value is
+    # not a measurement, it is bad data, so it reads as no data — and
+    # since both are required, the row is skipped, the way a missing
+    # energy already skips it. Altitude is the same family (a fireball
+    # below sea level is not a location in the sky), but it is optional,
+    # so a negative reading just becomes no altitude and the row stays,
+    # like the out-of-range coordinates above it.
+    energy = optional_non_negative_float(record.get("energy"))
+    impact_energy = optional_non_negative_float(record.get("impact-e"))
     if not isinstance(timestamp, str) or not timestamp or energy is None or impact_energy is None:
         return None
     # A numeric or dict date used to be str()-coerced into a garbage
@@ -111,7 +118,7 @@ def normalize_fireball(fields: list[str], row: list[Any]) -> Fireball | None:
         dateTime=date_time,
         latitude=latitude,
         longitude=longitude,
-        altitudeKm=optional_float(record.get("alt")),
+        altitudeKm=optional_non_negative_float(record.get("alt")),
         velocityKmS=velocity,
         energy=energy,
         impactEnergyKt=impact_energy,
@@ -166,6 +173,13 @@ def _fetch_fireballs_cached(days: int, cache_window: int) -> list[Fireball]:
         # claims zero events but carries malformed fields/data is malformed
         # data, not a successful empty sync, and must surface as the
         # structured upstream error instead of a quiet empty feed.
+        raise ValueError("JPL Fireball API returned malformed data")
+    if not all(isinstance(field, str) for field in fields):
+        # A non-string column name (a dict, a list) is not a column: the
+        # row mapping below builds a dict from fields, and an unhashable
+        # entry raises TypeError there — which the API layer does not
+        # catch, so one bad column header 500ed the whole feed instead
+        # of surfacing as the structured upstream error.
         raise ValueError("JPL Fireball API returned malformed data")
     if count == 0:
         return []

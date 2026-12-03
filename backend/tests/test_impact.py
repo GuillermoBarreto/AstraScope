@@ -283,6 +283,53 @@ def test_fireball_non_dict_payload_returns_structured_error(monkeypatch) -> None
     assert body["error"]["code"] == "UPSTREAM_UNAVAILABLE"
 
 
+def test_fireball_non_string_field_name_returns_structured_error(monkeypatch) -> None:
+    # A non-string entry in the JPL "fields" list is malformed data: the
+    # row mapping builds a dict from the column names, and an unhashable
+    # entry raised TypeError there — which the endpoint does not catch,
+    # so the whole feed 500ed instead of answering with the generic
+    # upstream error. The payload must surface as malformed, like a
+    # non-numeric count already does.
+    bad_fields = {"count": 1, "fields": ["date", {"column": "energy"}, "impact-e"],
+                  "data": [["2026-08-01 01:02:03", "2.5", "0.1"]]}
+    monkeypatch.setattr(
+        fireball_service,
+        "urlopen",
+        lambda *args, **kwargs: _FakeJsonResponse(json.dumps(bad_fields).encode()),
+    )
+    fireball_service._fetch_fireballs_cached.cache_clear()
+    try:
+        with TestClient(app, raise_server_exceptions=False) as client:
+            response = client.get("/api/impact/fireballs?days=31")
+            body = response.json()
+    finally:
+        fireball_service._fetch_fireballs_cached.cache_clear()
+    assert response.status_code == 200
+    assert body["fireballs"] == []
+    assert body["source"] == "unavailable"
+    assert body["error"]["code"] == "UPSTREAM_UNAVAILABLE"
+
+
+def test_fireball_negative_energy_and_altitude_are_no_data() -> None:
+    # Radiated energy and impact energy cannot be negative, and a fireball
+    # below sea level is not a location in the sky: negative readings are
+    # bad data, not measurements. Energy is required, so a negative one
+    # skips the row the way a missing one does; altitude is optional, so
+    # a negative one just becomes no altitude and the row stays. Zero is
+    # not negative and still parses.
+    fields = ["date", "lat", "lat-dir", "lon", "lon-dir", "alt", "energy", "impact-e", "vx", "vy", "vz"]
+    assert normalize_fireball(fields, ["2026-08-01 01:02:03", "10", "N", "20", "E", "30", "-2.5", "0.1", "3", "4", "0"]) is None
+    assert normalize_fireball(fields, ["2026-08-01 01:02:03", "10", "N", "20", "E", "30", "2.5", "-0.1", "3", "4", "0"]) is None
+    item = normalize_fireball(fields, ["2026-08-01 01:02:03", "10", "N", "20", "E", "-500", "2.5", "0.1", "3", "4", "0"])
+    assert item is not None
+    assert item.altitudeKm is None
+    assert item.energy == 2.5
+    item = normalize_fireball(fields, ["2026-08-01 01:02:03", "10", "N", "20", "E", "0", "0", "0.1", "3", "4", "0"])
+    assert item is not None
+    assert item.altitudeKm == 0
+    assert item.energy == 0
+
+
 def test_fireball_normalization_does_not_double_stamp_timezone() -> None:
     fields = ["date", "lat", "lat-dir", "lon", "lon-dir", "alt", "energy", "impact-e", "vx", "vy", "vz"]
     row = ["2026-08-01T01:02:03Z", "10", "N", "20", "E", "30", "2.5", "0.1", "3", "4", "0"]
