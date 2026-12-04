@@ -499,7 +499,13 @@ def read_disk_cache() -> tuple[list[dict[str, Any]], str, str] | None:
         satellites = cached.get("satellites")
         updated_at = cached.get("updatedAt")
         upstream = cached.get("upstream")
-        if isinstance(satellites, list) and all(_valid_orbital_record(item) for item in satellites) and isinstance(updated_at, str) and upstream in {"celestrak", "spacetrack", "satnogs"}:
+        # The upstream label is checked against a set, and a list or dict
+        # is unhashable: a hand-seeded cache with a non-string upstream
+        # raised TypeError here, which the except clause below does not
+        # catch, so it 500ed every endpoint that reads the cache instead
+        # of reading as a miss like the other malformed-cache cases. A
+        # wrong-typed upstream is absent, not a crash.
+        if isinstance(satellites, list) and all(_valid_orbital_record(item) for item in satellites) and isinstance(updated_at, str) and isinstance(upstream, str) and upstream in {"celestrak", "spacetrack", "satnogs"}:
             return satellites, updated_at, upstream
     except (OSError, json.JSONDecodeError, AttributeError):
         pass

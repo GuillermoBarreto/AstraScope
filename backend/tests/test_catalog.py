@@ -1045,6 +1045,31 @@ def test_normalize_falls_back_to_zero_for_garbage_ids() -> None:
     assert satcat["noradId"] == 0
 
 
+def test_disk_cache_rejects_non_string_upstream(tmp_path, monkeypatch) -> None:
+    # Same class as the dataSources fix: the upstream label is checked
+    # against a set, and a list or dict is unhashable, so a hand-seeded
+    # cache with a non-string upstream raised TypeError in read_disk_cache
+    # — which its except clause does not catch — and 500ed every endpoint
+    # that reads the cache. It reads as a miss now, so the catalog
+    # re-syncs instead of serving a 500. A plain string upstream still
+    # reads fine.
+    cache_file = tmp_path / "active-satellites.json"
+    monkeypatch.setattr(main, "CACHE_FILE", cache_file)
+    record = normalize({
+        "OBJECT_NAME": "SARAMAGO",
+        "OBJECT_ID": "2026-999A",
+        "NORAD_CAT_ID": 100123,
+        "EPOCH": "2026-08-01T00:00:00Z",
+        "MEAN_MOTION": 15.1,
+        "OBJECT_TYPE": "PAYLOAD",
+    }, "space-track")
+    for bad_upstream in (["spacetrack"], {"name": "spacetrack"}, 42):
+        cache_file.write_text(json.dumps({"schemaVersion": main.CACHE_SCHEMA_VERSION, "satellites": [record], "updatedAt": "2026-08-05T12:00:00+00:00", "upstream": bad_upstream}), encoding="utf-8")
+        assert main.read_disk_cache() is None
+    cache_file.write_text(json.dumps({"schemaVersion": main.CACHE_SCHEMA_VERSION, "satellites": [record], "updatedAt": "2026-08-05T12:00:00+00:00", "upstream": "spacetrack"}), encoding="utf-8")
+    assert main.read_disk_cache() is not None
+
+
 def test_public_catalog_cache_rejects_records_missing_keys(tmp_path, monkeypatch) -> None:
     # Issue #93: a hand-seeded cache record missing the keys the catalog
     # endpoints index (name, objectType, operationalStatus, decayDate)
