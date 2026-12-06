@@ -27,12 +27,12 @@ except (ModuleNotFoundError, ImportError):  # pragma: no cover - supports direct
 try:
     from backend.app.core.config import settings
     from backend.app.core.http import USER_AGENT, tls_context
-    from backend.app.core.parsing import optional_float, optional_str
+    from backend.app.core.parsing import optional_float, optional_non_negative_float, optional_str
     from backend.app.data.satellite_metadata import enrich_satellite
 except (ModuleNotFoundError, ImportError):  # pragma: no cover - supports direct module execution
     from app.core.config import settings
     from app.core.http import USER_AGENT, tls_context
-    from app.core.parsing import optional_float, optional_str
+    from app.core.parsing import optional_float, optional_non_negative_float, optional_str
     from app.data.satellite_metadata import enrich_satellite
 
 logger = logging.getLogger(__name__)
@@ -285,7 +285,15 @@ def normalize_satcat(entry: dict[str, Any]) -> dict[str, Any]:
     name = (optional_str(entry.get("OBJECT_NAME")) or "").strip() or "Unknown object"
     decay_date = (optional_str(entry.get("DECAY_DATE")) or "").strip() or None
     status = operational_status(entry.get("OPS_STATUS_CODE"), decay_date)
-    period = optional_float(entry.get("PERIOD"))
+    # Period, apogee, perigee, and radar cross-section are magnitudes: a
+    # negative one from upstream is bad data, not a measurement, so it
+    # reads as no data — the same stance the NEO and fireball normalizers
+    # already take for their magnitudes. Inclination is an angle, so it
+    # also has a top: anything outside 0-180 is not an orbit.
+    period = optional_non_negative_float(entry.get("PERIOD"))
+    inclination = optional_float(entry.get("INCLINATION"))
+    if inclination is not None and not 0 <= inclination <= 180:
+        inclination = None
     mean_motion = 1440 / period if period and period > 0 else None
     # A denormal-tiny period overflows the division to inf (no exception
     # for float division), and orbit_class maps inf to LEO: a nonsense
@@ -309,10 +317,10 @@ def normalize_satcat(entry: dict[str, Any]) -> dict[str, Any]:
         "launchSite": (optional_str(entry.get("LAUNCH_SITE")) or "").strip() or None,
         "decayDate": decay_date,
         "orbitalPeriodMinutes": period,
-        "inclination": optional_float(entry.get("INCLINATION")),
-        "apogeeKm": optional_float(entry.get("APOGEE")),
-        "perigeeKm": optional_float(entry.get("PERIGEE")),
-        "radarCrossSection": optional_float(entry.get("RCS")),
+        "inclination": inclination,
+        "apogeeKm": optional_non_negative_float(entry.get("APOGEE")),
+        "perigeeKm": optional_non_negative_float(entry.get("PERIGEE")),
+        "radarCrossSection": optional_non_negative_float(entry.get("RCS")),
         "orbitClass": orbit_class(mean_motion) if mean_motion else "OTHER",
         # SATCAT metadata can describe an orbit without carrying a current GP
         # element set. Only a GP join may mark a record as propagable.

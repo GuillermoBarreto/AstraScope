@@ -158,6 +158,34 @@ def test_normalize_satcat_tiny_period_is_not_leo() -> None:
     assert item["orbitClass"] == "OTHER"
 
 
+def test_normalize_satcat_treats_negative_magnitudes_as_no_data() -> None:
+    # Period, apogee, perigee, and radar cross-section are magnitudes: a
+    # negative value from upstream is bad data, not a measurement. It
+    # reads as no data, the way the NEO and fireball normalizers already
+    # treat negative magnitudes — the record survives, just without that
+    # one number. Inclination is an angle, so anything outside 0-180 is
+    # the same story. Zero is not negative and still parses.
+    item = normalize_satcat(satcat_record(
+        PERIOD="-92.9", INCLINATION="-51.64", APOGEE="-423", PERIGEE="-416", RCS="-399.05",
+    ))
+    assert item["orbitalPeriodMinutes"] is None
+    assert item["inclination"] is None
+    assert item["apogeeKm"] is None
+    assert item["perigeeKm"] is None
+    assert item["radarCrossSection"] is None
+    assert item["orbitClass"] == "OTHER"
+    item = normalize_satcat(satcat_record(INCLINATION="190"))
+    assert item["inclination"] is None
+    item = normalize_satcat(satcat_record(
+        PERIOD="0", INCLINATION="180", APOGEE="0", PERIGEE="0", RCS="0",
+    ))
+    assert item["orbitalPeriodMinutes"] == 0
+    assert item["inclination"] == 180
+    assert item["apogeeKm"] == 0
+    assert item["perigeeKm"] == 0
+    assert item["radarCrossSection"] == 0
+
+
 def test_object_type_and_status_classification() -> None:
     assert object_type("PAY") == "PAYLOAD"
     assert object_type("R/B") == "ROCKET_BODY"
