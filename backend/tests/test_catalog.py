@@ -65,6 +65,21 @@ def test_normalize_satnogs_tle() -> None:
     assert satellite["dataSources"]["orbit"] == "satnogs"
 
 
+def test_normalize_satnogs_accepts_float_norad_id() -> None:
+    # A JSON producer may emit the catalog id as a float (25544.0): the
+    # old str() first turned it into "25544.0", and int() on that raises,
+    # so a good record was skipped. A real number parses directly now,
+    # and a non-finite one is still a malformed record.
+    satellite = normalize_satnogs({**ISS, "norad_cat_id": 25544.0})
+    assert satellite["noradId"] == 25544
+    satellite = normalize_satnogs({**ISS, "norad_cat_id": "25544"})
+    assert satellite["noradId"] == 25544
+    with pytest.raises(ValueError, match="Invalid SatNOGS TLE record"):
+        normalize_satnogs({**ISS, "norad_cat_id": float("inf")})
+    with pytest.raises(ValueError, match="Invalid SatNOGS TLE record"):
+        normalize_satnogs({**ISS, "norad_cat_id": True})
+
+
 def test_normalize_satnogs_treats_non_string_name_as_absent() -> None:
     # a dict tle0 used to become a "{...}" literal satellite name; a
     # wrong-typed value is absent, like the GP/satcat normalizers do

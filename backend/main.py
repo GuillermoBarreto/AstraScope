@@ -346,11 +346,23 @@ def normalize_satcat(entry: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _tle_int(text: str) -> int:
-    """Parse a TLE numeric field, raising a clear error on malformed data."""
+def _tle_int(text: Any) -> int:
+    """Parse a TLE numeric field, raising a clear error on malformed data.
+
+    JSON numbers arrive as floats (a norad_cat_id of 25544.0): int() on
+    the str() of one ("25544.0") raises, so a real number is parsed
+    directly instead of going through str(). A bool is not an id
+    (int(True) is 1), and a non-finite float has no int to take.
+    """
+    if isinstance(text, bool):
+        raise ValueError("Invalid SatNOGS TLE record")
+    if isinstance(text, (int, float)):
+        if not math.isfinite(text):
+            raise ValueError("Invalid SatNOGS TLE record")
+        return int(text)
     try:
         return int(text)
-    except (TypeError, ValueError) as exc:
+    except (TypeError, ValueError, OverflowError) as exc:
         raise ValueError("Invalid SatNOGS TLE record") from exc
 
 
@@ -436,7 +448,9 @@ def normalize_satnogs(entry: dict[str, Any]) -> dict[str, Any]:
     # served as "". Re-apply the fallback: an empty-after-cleaning name
     # is absent, like the non-string case above.
     name = (optional_str(entry.get("tle0")) or "Unknown satellite").removeprefix("0 ").strip() or "Unknown satellite"
-    norad_id = _tle_int(str(entry.get("norad_cat_id") or line1[2:7]))
+    # Pass the raw value, not str() of it: a JSON float id (25544.0)
+    # used to become "25544.0" and fail int(), dropping a good record.
+    norad_id = _tle_int(entry.get("norad_cat_id") or line1[2:7])
     mean_motion = _tle_float(line2[52:63])
     slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-") or "satellite"
     return enrich_satellite({
