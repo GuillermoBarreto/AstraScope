@@ -288,6 +288,26 @@ def normalize(entry: dict[str, Any], orbit_source: str = "celestrak-gp") -> dict
 
 
 
+def _satcat_date(value: Any) -> str | None:
+    """A SATCAT date string, or None when it is not a YYYY-MM-DD date.
+
+    The NEO normalizer already rejects unparseable approach dates; a
+    SATCAT launch or decay date that does not parse is the same kind of
+    bad data, and serving it would hand the frontend a garbage date
+    string. A garbage decay date must not mark the record DECAYED
+    either — a date that never parsed is absent, the way a wrong-typed
+    one already is in operational_status.
+    """
+    text = (optional_str(value) or "").strip()
+    if not text:
+        return None
+    try:
+        datetime.strptime(text, "%Y-%m-%d")
+    except ValueError:
+        return None
+    return text
+
+
 def normalize_satcat(entry: dict[str, Any]) -> dict[str, Any]:
     norad_id = _gp_int(entry.get("NORAD_CAT_ID"))
     # Same stance as normalize() above: a dict/list in a string field
@@ -298,7 +318,7 @@ def normalize_satcat(entry: dict[str, Any]) -> dict[str, Any]:
     # whitespace-only name became "" and was served as a blank catalog
     # entry instead of "Unknown object".
     name = (optional_str(entry.get("OBJECT_NAME")) or "").strip() or "Unknown object"
-    decay_date = (optional_str(entry.get("DECAY_DATE")) or "").strip() or None
+    decay_date = _satcat_date(entry.get("DECAY_DATE"))
     status = operational_status(entry.get("OPS_STATUS_CODE"), decay_date)
     # Period, apogee, perigee, and radar cross-section are magnitudes: a
     # negative one from upstream is bad data, not a measurement, so it
@@ -328,7 +348,7 @@ def normalize_satcat(entry: dict[str, Any]) -> dict[str, Any]:
         "isActive": status == "ACTIVE",
         "countryCode": (optional_str(entry.get("OWNER")) or "").strip() or None,
         "owner": (optional_str(entry.get("OWNER")) or "").strip() or None,
-        "launchDate": (optional_str(entry.get("LAUNCH_DATE")) or "").strip() or None,
+        "launchDate": _satcat_date(entry.get("LAUNCH_DATE")),
         "launchSite": (optional_str(entry.get("LAUNCH_SITE")) or "").strip() or None,
         "decayDate": decay_date,
         "orbitalPeriodMinutes": period,

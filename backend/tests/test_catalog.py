@@ -163,6 +163,23 @@ def test_normalize_satcat_treats_whitespace_only_name_as_absent() -> None:
     assert item["name"] == "ISS (ZARYA)"
 
 
+def test_normalize_satcat_reads_garbage_dates_as_no_data() -> None:
+    # A launch or decay date that does not parse as YYYY-MM-DD is bad
+    # data, not a date: serving it would hand the frontend a garbage
+    # date string, and a garbage decay date would wrongly mark the
+    # record DECAYED. It reads as no date instead, the way the NEO
+    # normalizer already treats unparseable approach dates. Padded
+    # real dates are stripped and kept.
+    item = normalize_satcat(satcat_record(LAUNCH_DATE="not-a-date", DECAY_DATE="2020-13-45"))
+    assert item["launchDate"] is None
+    assert item["decayDate"] is None
+    assert item["operationalStatus"] == "ACTIVE"
+    item = normalize_satcat(satcat_record(LAUNCH_DATE=" 1998-11-20 ", DECAY_DATE=" 2020-01-01 "))
+    assert item["launchDate"] == "1998-11-20"
+    assert item["decayDate"] == "2020-01-01"
+    assert item["operationalStatus"] == "DECAYED"
+
+
 def test_normalize_satcat_tiny_period_is_not_leo() -> None:
     # 1440 / 1e-320 overflows to inf (float division raises nothing),
     # and orbit_class maps inf to LEO: a nonsense period used to label
@@ -173,8 +190,7 @@ def test_normalize_satcat_tiny_period_is_not_leo() -> None:
     assert item["orbitClass"] == "OTHER"
 
 
-def test_normalize_satcat_treats_negative_magnitudes_as_no_data() -> None:
-    # Period, apogee, perigee, and radar cross-section are magnitudes: a
+def test_normalize_satcat_treats_negative_magnitudes_as_no_data() -> None:    # Period, apogee, perigee, and radar cross-section are magnitudes: a
     # negative value from upstream is bad data, not a measurement. It
     # reads as no data, the way the NEO and fireball normalizers already
     # treat negative magnitudes — the record survives, just without that
