@@ -65,6 +65,21 @@ def test_normalize_satnogs_tle() -> None:
     assert satellite["dataSources"]["orbit"] == "satnogs"
 
 
+def test_normalize_satnogs_accepts_float_norad_id() -> None:
+    # A JSON producer may emit the catalog id as a float (25544.0): the
+    # old str() first turned it into "25544.0", and int() on that raises,
+    # so a good record was skipped. A real number parses directly now,
+    # and a non-finite one is still a malformed record.
+    satellite = normalize_satnogs({**ISS, "norad_cat_id": 25544.0})
+    assert satellite["noradId"] == 25544
+    satellite = normalize_satnogs({**ISS, "norad_cat_id": "25544"})
+    assert satellite["noradId"] == 25544
+    with pytest.raises(ValueError, match="Invalid SatNOGS TLE record"):
+        normalize_satnogs({**ISS, "norad_cat_id": float("inf")})
+    with pytest.raises(ValueError, match="Invalid SatNOGS TLE record"):
+        normalize_satnogs({**ISS, "norad_cat_id": True})
+
+
 def test_normalize_satnogs_treats_non_string_name_as_absent() -> None:
     # a dict tle0 used to become a "{...}" literal satellite name; a
     # wrong-typed value is absent, like the GP/satcat normalizers do
@@ -148,6 +163,23 @@ def test_normalize_satcat_treats_whitespace_only_name_as_absent() -> None:
     assert item["name"] == "ISS (ZARYA)"
 
 
+def test_normalize_satcat_reads_garbage_dates_as_no_data() -> None:
+    # A launch or decay date that does not parse as YYYY-MM-DD is bad
+    # data, not a date: serving it would hand the frontend a garbage
+    # date string, and a garbage decay date would wrongly mark the
+    # record DECAYED. It reads as no date instead, the way the NEO
+    # normalizer already treats unparseable approach dates. Padded
+    # real dates are stripped and kept.
+    item = normalize_satcat(satcat_record(LAUNCH_DATE="not-a-date", DECAY_DATE="2020-13-45"))
+    assert item["launchDate"] is None
+    assert item["decayDate"] is None
+    assert item["operationalStatus"] == "ACTIVE"
+    item = normalize_satcat(satcat_record(LAUNCH_DATE=" 1998-11-20 ", DECAY_DATE=" 2020-01-01 "))
+    assert item["launchDate"] == "1998-11-20"
+    assert item["decayDate"] == "2020-01-01"
+    assert item["operationalStatus"] == "DECAYED"
+
+
 def test_normalize_satcat_tiny_period_is_not_leo() -> None:
     # 1440 / 1e-320 overflows to inf (float division raises nothing),
     # and orbit_class maps inf to LEO: a nonsense period used to label
@@ -156,6 +188,33 @@ def test_normalize_satcat_tiny_period_is_not_leo() -> None:
     item = normalize_satcat(satcat_record(PERIOD="1e-320"))
     assert item["orbitalPeriodMinutes"] == 1e-320
     assert item["orbitClass"] == "OTHER"
+
+
+def test_normalize_satcat_treats_negative_magnitudes_as_no_data() -> None:    # Period, apogee, perigee, and radar cross-section are magnitudes: a
+    # negative value from upstream is bad data, not a measurement. It
+    # reads as no data, the way the NEO and fireball normalizers already
+    # treat negative magnitudes — the record survives, just without that
+    # one number. Inclination is an angle, so anything outside 0-180 is
+    # the same story. Zero is not negative and still parses.
+    item = normalize_satcat(satcat_record(
+        PERIOD="-92.9", INCLINATION="-51.64", APOGEE="-423", PERIGEE="-416", RCS="-399.05",
+    ))
+    assert item["orbitalPeriodMinutes"] is None
+    assert item["inclination"] is None
+    assert item["apogeeKm"] is None
+    assert item["perigeeKm"] is None
+    assert item["radarCrossSection"] is None
+    assert item["orbitClass"] == "OTHER"
+    item = normalize_satcat(satcat_record(INCLINATION="190"))
+    assert item["inclination"] is None
+    item = normalize_satcat(satcat_record(
+        PERIOD="0", INCLINATION="180", APOGEE="0", PERIGEE="0", RCS="0",
+    ))
+    assert item["orbitalPeriodMinutes"] == 0
+    assert item["inclination"] == 180
+    assert item["apogeeKm"] == 0
+    assert item["perigeeKm"] == 0
+    assert item["radarCrossSection"] == 0
 
 
 def test_object_type_and_status_classification() -> None:
@@ -1006,8 +1065,7 @@ def test_gp_normalization_treats_whitespace_only_string_fields_as_absent() -> No
     assert item["countryCode"] == "US"
 
 
-def test_normalize_rejects_non_finite_and_garbage_floats() -> None:
-    # Issue #73: normalize() called float() directly, so "inf"/"nan"
+def test_normalize_rejects_non_finite_and_garbage_floats() -> None:    # Issue #73: normalize() called float() directly, so "inf"/"nan"
     # sailed into the catalog (breaking JSON output and numeric filters)
     # and a garbage string raised ValueError and dropped the record.
     # All three now mean "no data" and fall back to 0.
@@ -1025,6 +1083,38 @@ def test_normalize_rejects_non_finite_and_garbage_floats() -> None:
     assert item["eccentricity"] == 0
     assert item["bstar"] == 0
     assert item["orbit"] == "OTHER"
+
+
+def test_normalize_reads_out_of_range_orbital_elements_as_no_data() -> None:
+    # Inclination is an angle (0-180), eccentricity runs 0 to just under 1
+    # for anything in Earth orbit, and mean motion cannot be negative: a
+    # value outside those ranges is bad data, not a measurement. It reads
+    # as 0, the GP path's "no data", the way garbage strings already do.
+    # Boundary values are real orbits and stay.
+    item = normalize({
+        "OBJECT_NAME": "BAD ELEMENTS",
+        "OBJECT_ID": "2026-001A",
+        "NORAD_CAT_ID": 100001,
+        "MEAN_MOTION": -15.5,
+        "INCLINATION": -51.6,
+        "ECCENTRICITY": 1.5,
+    })
+    assert item["meanMotion"] == 0
+    assert item["inclination"] == 0
+    assert item["eccentricity"] == 0
+    assert item["orbit"] == "OTHER"
+    item = normalize({
+        "OBJECT_NAME": "EDGE ELEMENTS",
+        "OBJECT_ID": "2026-001A",
+        "NORAD_CAT_ID": 100001,
+        "MEAN_MOTION": 15.5,
+        "INCLINATION": 180,
+        "ECCENTRICITY": 0.97,
+    })
+    assert item["meanMotion"] == 15.5
+    assert item["inclination"] == 180
+    assert item["eccentricity"] == 0.97
+    assert item["orbit"] == "LEO"
 
 
 def test_normalize_falls_back_to_zero_for_garbage_ids() -> None:

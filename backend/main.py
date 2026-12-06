@@ -27,12 +27,12 @@ except (ModuleNotFoundError, ImportError):  # pragma: no cover - supports direct
 try:
     from backend.app.core.config import settings
     from backend.app.core.http import USER_AGENT, tls_context
-    from backend.app.core.parsing import optional_float, optional_str
+    from backend.app.core.parsing import optional_float, optional_non_negative_float, optional_str
     from backend.app.data.satellite_metadata import enrich_satellite
 except (ModuleNotFoundError, ImportError):  # pragma: no cover - supports direct module execution
     from app.core.config import settings
     from app.core.http import USER_AGENT, tls_context
-    from app.core.parsing import optional_float, optional_str
+    from app.core.parsing import optional_float, optional_non_negative_float, optional_str
     from app.data.satellite_metadata import enrich_satellite
 
 logger = logging.getLogger(__name__)
@@ -234,6 +234,21 @@ def normalize(entry: dict[str, Any], orbit_source: str = "celestrak-gp") -> dict
     # maps 1.0 to GEO, which would mislabel records with no orbital data.
     # 0 maps to "OTHER".
     mean_motion = _gp_float(entry.get("MEAN_MOTION"))
+    # A negative mean motion is not an orbit, it is bad data: the GP
+    # path's "no data" is 0, so it reads as 0 and orbit_class falls back
+    # to OTHER instead of serving a negative rate.
+    if mean_motion < 0:
+        mean_motion = 0
+    # Inclination is an angle (0-180) and eccentricity runs 0 to just
+    # under 1 for anything in Earth orbit: a value outside those ranges
+    # is bad data, not a measurement, so it reads as 0 too — the same
+    # way _gp_float already treats garbage strings.
+    inclination = _gp_float(entry.get("INCLINATION"))
+    if not 0 <= inclination <= 180:
+        inclination = 0
+    eccentricity = _gp_float(entry.get("ECCENTRICITY"))
+    if not 0 <= eccentricity < 1:
+        eccentricity = 0
     # Same strip-then-fallback as the name above: a whitespace-only
     # OBJECT_ID, EPOCH, or COUNTRY_CODE is truthy, so it used to sail
     # past the falsy fallbacks and get served as "   ".
@@ -247,9 +262,9 @@ def normalize(entry: dict[str, Any], orbit_source: str = "celestrak-gp") -> dict
         "noradId": norad_id,
         "objectId": object_id or "unknown",
         "epoch": epoch,
-        "inclination": _gp_float(entry.get("INCLINATION")),
+        "inclination": inclination,
         "raan": _gp_float(entry.get("RA_OF_ASC_NODE")),
-        "eccentricity": _gp_float(entry.get("ECCENTRICITY")),
+        "eccentricity": eccentricity,
         "argPericenter": _gp_float(entry.get("ARG_OF_PERICENTER")),
         "meanAnomaly": _gp_float(entry.get("MEAN_ANOMALY")),
         "meanMotion": mean_motion,
@@ -273,6 +288,26 @@ def normalize(entry: dict[str, Any], orbit_source: str = "celestrak-gp") -> dict
 
 
 
+def _satcat_date(value: Any) -> str | None:
+    """A SATCAT date string, or None when it is not a YYYY-MM-DD date.
+
+    The NEO normalizer already rejects unparseable approach dates; a
+    SATCAT launch or decay date that does not parse is the same kind of
+    bad data, and serving it would hand the frontend a garbage date
+    string. A garbage decay date must not mark the record DECAYED
+    either — a date that never parsed is absent, the way a wrong-typed
+    one already is in operational_status.
+    """
+    text = (optional_str(value) or "").strip()
+    if not text:
+        return None
+    try:
+        datetime.strptime(text, "%Y-%m-%d")
+    except ValueError:
+        return None
+    return text
+
+
 def normalize_satcat(entry: dict[str, Any]) -> dict[str, Any]:
     norad_id = _gp_int(entry.get("NORAD_CAT_ID"))
     # Same stance as normalize() above: a dict/list in a string field
@@ -283,9 +318,17 @@ def normalize_satcat(entry: dict[str, Any]) -> dict[str, Any]:
     # whitespace-only name became "" and was served as a blank catalog
     # entry instead of "Unknown object".
     name = (optional_str(entry.get("OBJECT_NAME")) or "").strip() or "Unknown object"
-    decay_date = (optional_str(entry.get("DECAY_DATE")) or "").strip() or None
+    decay_date = _satcat_date(entry.get("DECAY_DATE"))
     status = operational_status(entry.get("OPS_STATUS_CODE"), decay_date)
-    period = optional_float(entry.get("PERIOD"))
+    # Period, apogee, perigee, and radar cross-section are magnitudes: a
+    # negative one from upstream is bad data, not a measurement, so it
+    # reads as no data — the same stance the NEO and fireball normalizers
+    # already take for their magnitudes. Inclination is an angle, so it
+    # also has a top: anything outside 0-180 is not an orbit.
+    period = optional_non_negative_float(entry.get("PERIOD"))
+    inclination = optional_float(entry.get("INCLINATION"))
+    if inclination is not None and not 0 <= inclination <= 180:
+        inclination = None
     mean_motion = 1440 / period if period and period > 0 else None
     # A denormal-tiny period overflows the division to inf (no exception
     # for float division), and orbit_class maps inf to LEO: a nonsense
@@ -305,14 +348,14 @@ def normalize_satcat(entry: dict[str, Any]) -> dict[str, Any]:
         "isActive": status == "ACTIVE",
         "countryCode": (optional_str(entry.get("OWNER")) or "").strip() or None,
         "owner": (optional_str(entry.get("OWNER")) or "").strip() or None,
-        "launchDate": (optional_str(entry.get("LAUNCH_DATE")) or "").strip() or None,
+        "launchDate": _satcat_date(entry.get("LAUNCH_DATE")),
         "launchSite": (optional_str(entry.get("LAUNCH_SITE")) or "").strip() or None,
         "decayDate": decay_date,
         "orbitalPeriodMinutes": period,
-        "inclination": optional_float(entry.get("INCLINATION")),
-        "apogeeKm": optional_float(entry.get("APOGEE")),
-        "perigeeKm": optional_float(entry.get("PERIGEE")),
-        "radarCrossSection": optional_float(entry.get("RCS")),
+        "inclination": inclination,
+        "apogeeKm": optional_non_negative_float(entry.get("APOGEE")),
+        "perigeeKm": optional_non_negative_float(entry.get("PERIGEE")),
+        "radarCrossSection": optional_non_negative_float(entry.get("RCS")),
         "orbitClass": orbit_class(mean_motion) if mean_motion else "OTHER",
         # SATCAT metadata can describe an orbit without carrying a current GP
         # element set. Only a GP join may mark a record as propagable.
@@ -323,11 +366,23 @@ def normalize_satcat(entry: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _tle_int(text: str) -> int:
-    """Parse a TLE numeric field, raising a clear error on malformed data."""
+def _tle_int(text: Any) -> int:
+    """Parse a TLE numeric field, raising a clear error on malformed data.
+
+    JSON numbers arrive as floats (a norad_cat_id of 25544.0): int() on
+    the str() of one ("25544.0") raises, so a real number is parsed
+    directly instead of going through str(). A bool is not an id
+    (int(True) is 1), and a non-finite float has no int to take.
+    """
+    if isinstance(text, bool):
+        raise ValueError("Invalid SatNOGS TLE record")
+    if isinstance(text, (int, float)):
+        if not math.isfinite(text):
+            raise ValueError("Invalid SatNOGS TLE record")
+        return int(text)
     try:
         return int(text)
-    except (TypeError, ValueError) as exc:
+    except (TypeError, ValueError, OverflowError) as exc:
         raise ValueError("Invalid SatNOGS TLE record") from exc
 
 
@@ -413,7 +468,9 @@ def normalize_satnogs(entry: dict[str, Any]) -> dict[str, Any]:
     # served as "". Re-apply the fallback: an empty-after-cleaning name
     # is absent, like the non-string case above.
     name = (optional_str(entry.get("tle0")) or "Unknown satellite").removeprefix("0 ").strip() or "Unknown satellite"
-    norad_id = _tle_int(str(entry.get("norad_cat_id") or line1[2:7]))
+    # Pass the raw value, not str() of it: a JSON float id (25544.0)
+    # used to become "25544.0" and fail int(), dropping a good record.
+    norad_id = _tle_int(entry.get("norad_cat_id") or line1[2:7])
     mean_motion = _tle_float(line2[52:63])
     slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-") or "satellite"
     return enrich_satellite({
