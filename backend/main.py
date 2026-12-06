@@ -234,6 +234,21 @@ def normalize(entry: dict[str, Any], orbit_source: str = "celestrak-gp") -> dict
     # maps 1.0 to GEO, which would mislabel records with no orbital data.
     # 0 maps to "OTHER".
     mean_motion = _gp_float(entry.get("MEAN_MOTION"))
+    # A negative mean motion is not an orbit, it is bad data: the GP
+    # path's "no data" is 0, so it reads as 0 and orbit_class falls back
+    # to OTHER instead of serving a negative rate.
+    if mean_motion < 0:
+        mean_motion = 0
+    # Inclination is an angle (0-180) and eccentricity runs 0 to just
+    # under 1 for anything in Earth orbit: a value outside those ranges
+    # is bad data, not a measurement, so it reads as 0 too — the same
+    # way _gp_float already treats garbage strings.
+    inclination = _gp_float(entry.get("INCLINATION"))
+    if not 0 <= inclination <= 180:
+        inclination = 0
+    eccentricity = _gp_float(entry.get("ECCENTRICITY"))
+    if not 0 <= eccentricity < 1:
+        eccentricity = 0
     # Same strip-then-fallback as the name above: a whitespace-only
     # OBJECT_ID, EPOCH, or COUNTRY_CODE is truthy, so it used to sail
     # past the falsy fallbacks and get served as "   ".
@@ -247,9 +262,9 @@ def normalize(entry: dict[str, Any], orbit_source: str = "celestrak-gp") -> dict
         "noradId": norad_id,
         "objectId": object_id or "unknown",
         "epoch": epoch,
-        "inclination": _gp_float(entry.get("INCLINATION")),
+        "inclination": inclination,
         "raan": _gp_float(entry.get("RA_OF_ASC_NODE")),
-        "eccentricity": _gp_float(entry.get("ECCENTRICITY")),
+        "eccentricity": eccentricity,
         "argPericenter": _gp_float(entry.get("ARG_OF_PERICENTER")),
         "meanAnomaly": _gp_float(entry.get("MEAN_ANOMALY")),
         "meanMotion": mean_motion,

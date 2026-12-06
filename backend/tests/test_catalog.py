@@ -1034,8 +1034,7 @@ def test_gp_normalization_treats_whitespace_only_string_fields_as_absent() -> No
     assert item["countryCode"] == "US"
 
 
-def test_normalize_rejects_non_finite_and_garbage_floats() -> None:
-    # Issue #73: normalize() called float() directly, so "inf"/"nan"
+def test_normalize_rejects_non_finite_and_garbage_floats() -> None:    # Issue #73: normalize() called float() directly, so "inf"/"nan"
     # sailed into the catalog (breaking JSON output and numeric filters)
     # and a garbage string raised ValueError and dropped the record.
     # All three now mean "no data" and fall back to 0.
@@ -1053,6 +1052,38 @@ def test_normalize_rejects_non_finite_and_garbage_floats() -> None:
     assert item["eccentricity"] == 0
     assert item["bstar"] == 0
     assert item["orbit"] == "OTHER"
+
+
+def test_normalize_reads_out_of_range_orbital_elements_as_no_data() -> None:
+    # Inclination is an angle (0-180), eccentricity runs 0 to just under 1
+    # for anything in Earth orbit, and mean motion cannot be negative: a
+    # value outside those ranges is bad data, not a measurement. It reads
+    # as 0, the GP path's "no data", the way garbage strings already do.
+    # Boundary values are real orbits and stay.
+    item = normalize({
+        "OBJECT_NAME": "BAD ELEMENTS",
+        "OBJECT_ID": "2026-001A",
+        "NORAD_CAT_ID": 100001,
+        "MEAN_MOTION": -15.5,
+        "INCLINATION": -51.6,
+        "ECCENTRICITY": 1.5,
+    })
+    assert item["meanMotion"] == 0
+    assert item["inclination"] == 0
+    assert item["eccentricity"] == 0
+    assert item["orbit"] == "OTHER"
+    item = normalize({
+        "OBJECT_NAME": "EDGE ELEMENTS",
+        "OBJECT_ID": "2026-001A",
+        "NORAD_CAT_ID": 100001,
+        "MEAN_MOTION": 15.5,
+        "INCLINATION": 180,
+        "ECCENTRICITY": 0.97,
+    })
+    assert item["meanMotion"] == 15.5
+    assert item["inclination"] == 180
+    assert item["eccentricity"] == 0.97
+    assert item["orbit"] == "LEO"
 
 
 def test_normalize_falls_back_to_zero_for_garbage_ids() -> None:
