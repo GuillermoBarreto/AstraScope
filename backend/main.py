@@ -249,6 +249,20 @@ def normalize(entry: dict[str, Any], orbit_source: str = "celestrak-gp") -> dict
     eccentricity = _gp_float(entry.get("ECCENTRICITY"))
     if not 0 <= eccentricity < 1:
         eccentricity = 0
+    # RAAN, argument of pericenter, and mean anomaly are angles
+    # (0-360): a value outside that range is bad data, not a
+    # measurement, so it reads as 0 too — the same stance as
+    # inclination above. A negative mean motion already reads as 0;
+    # these three used to sail through raw.
+    raan = _gp_float(entry.get("RA_OF_ASC_NODE"))
+    if not 0 <= raan <= 360:
+        raan = 0
+    arg_pericenter = _gp_float(entry.get("ARG_OF_PERICENTER"))
+    if not 0 <= arg_pericenter <= 360:
+        arg_pericenter = 0
+    mean_anomaly = _gp_float(entry.get("MEAN_ANOMALY"))
+    if not 0 <= mean_anomaly <= 360:
+        mean_anomaly = 0
     # Same strip-then-fallback as the name above: a whitespace-only
     # OBJECT_ID, EPOCH, or COUNTRY_CODE is truthy, so it used to sail
     # past the falsy fallbacks and get served as "   ".
@@ -263,10 +277,10 @@ def normalize(entry: dict[str, Any], orbit_source: str = "celestrak-gp") -> dict
         "objectId": object_id or "unknown",
         "epoch": epoch,
         "inclination": inclination,
-        "raan": _gp_float(entry.get("RA_OF_ASC_NODE")),
+        "raan": raan,
         "eccentricity": eccentricity,
-        "argPericenter": _gp_float(entry.get("ARG_OF_PERICENTER")),
-        "meanAnomaly": _gp_float(entry.get("MEAN_ANOMALY")),
+        "argPericenter": arg_pericenter,
+        "meanAnomaly": mean_anomaly,
         "meanMotion": mean_motion,
         "bstar": _gp_float(entry.get("BSTAR")),
         "meanMotionDot": _gp_float(entry.get("MEAN_MOTION_DOT")),

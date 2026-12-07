@@ -239,6 +239,42 @@ def test_gp_normalization_preserves_six_digit_norad_id_and_source() -> None:
     assert item["dataSources"]["orbit"] == "space-track"
 
 
+def test_gp_normalization_treats_out_of_range_angles_as_no_data() -> None:
+    # RAAN, argument of pericenter, and mean anomaly are angles
+    # (0-360): a value outside that range is bad data, not a
+    # measurement, so it reads as 0 — the same stance normalize()
+    # already takes for inclination (0-180) and eccentricity (0-1).
+    # A provider value inside the range is untouched.
+    item = normalize({
+        "OBJECT_NAME": "SARAMAGO",
+        "OBJECT_ID": "2026-999A",
+        "NORAD_CAT_ID": 100123,
+        "EPOCH": "2026-08-01T00:00:00Z",
+        "MEAN_MOTION": 15.1,
+        "RA_OF_ASC_NODE": 720,
+        "ARG_OF_PERICENTER": -30,
+        "MEAN_ANOMALY": 361,
+        "OBJECT_TYPE": "PAYLOAD",
+    })
+    assert item["raan"] == 0
+    assert item["argPericenter"] == 0
+    assert item["meanAnomaly"] == 0
+    item = normalize({
+        "OBJECT_NAME": "SARAMAGO",
+        "OBJECT_ID": "2026-999A",
+        "NORAD_CAT_ID": 100123,
+        "EPOCH": "2026-08-01T00:00:00Z",
+        "MEAN_MOTION": 15.1,
+        "RA_OF_ASC_NODE": 359.9,
+        "ARG_OF_PERICENTER": 0,
+        "MEAN_ANOMALY": 360,
+        "OBJECT_TYPE": "PAYLOAD",
+    })
+    assert item["raan"] == 359.9
+    assert item["argPericenter"] == 0
+    assert item["meanAnomaly"] == 360
+
+
 def test_gp_int_rejects_non_finite_float_ids() -> None:
     # Issue #110: int(float("inf")) raises OverflowError, not ValueError,
     # so a non-finite NORAD_CAT_ID used to drop the whole record instead
