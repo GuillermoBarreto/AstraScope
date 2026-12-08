@@ -24,6 +24,30 @@ def _as_dict(value: Any) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
+def _approach_date_time(value: Any) -> str | None:
+    """A close-approach datetime string, or None when it is not one.
+
+    NeoWs sends "2026-Aug-08 12:00"; the approach date itself is
+    already parsed and rejected when unparseable, but this display
+    stamp was only stripped, so a garbage string sailed through to
+    the frontend, which renders it as an invalid date. A stamp that
+    does not parse in any accepted shape is absent, the way the
+    whitespace-only case already is — the record survives, just
+    without that one stamp. The original string is served unchanged
+    once it parses, so the display format never drifts.
+    """
+    text = (optional_str(value) or "").strip()
+    if not text:
+        return None
+    for fmt in ("%Y-%b-%d %H:%M", "%Y-%b-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d %H:%M:%S"):
+        try:
+            datetime.strptime(text, fmt)
+            return text
+        except ValueError:
+            continue
+    return None
+
+
 def normalize_neo(entry: dict[str, Any]) -> NearEarthObject | None:
     approaches = entry.get("close_approach_data")
     if not isinstance(approaches, list) or not approaches:
@@ -97,7 +121,7 @@ def normalize_neo(entry: dict[str, Any]) -> NearEarthObject | None:
     # datetime, orbiting body, and JPL url. Strip them and treat blank
     # as absent, the same way.
     nasa_jpl_url = (optional_str(entry.get("nasa_jpl_url")) or "").strip() or None
-    approach_date_time = (optional_str(approach.get("close_approach_date_full")) or "").strip() or None
+    approach_date_time = _approach_date_time(approach.get("close_approach_date_full"))
     orbiting_body = (optional_str(approach.get("orbiting_body")) or "").strip() or None
     raw_hazardous = entry.get("is_potentially_hazardous_asteroid")
     return NearEarthObject(

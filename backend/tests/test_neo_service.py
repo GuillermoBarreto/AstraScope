@@ -359,6 +359,32 @@ def test_normalize_neo_treats_whitespace_only_display_strings_as_absent() -> Non
     assert item.nasaJplUrl == "https://example.invalid/x"
 
 
+def test_normalize_neo_reads_unparseable_approach_datetime_as_no_data() -> None:
+    # The approach date is parsed and rejected when unparseable, but
+    # close_approach_date_full was only stripped, so a garbage stamp
+    # was served raw and the frontend rendered it as an invalid date.
+    # It now reads as no data; the record survives. Real NeoWs stamps
+    # ("2026-Aug-08 12:00") and ISO stamps still pass through unchanged.
+    payload = _payload()
+    payload["close_approach_data"][0]["close_approach_date_full"] = "not-a-date at all"
+    item = normalize_neo(payload)
+    assert item is not None
+    assert item.closeApproachDateTime is None
+    item = normalize_neo(_payload())
+    assert item is not None
+    assert item.closeApproachDateTime == "2026-Aug-08 12:00"
+    payload = _payload()
+    payload["close_approach_data"][0]["close_approach_date_full"] = "2026-08-08 12:00"
+    item = normalize_neo(payload)
+    assert item is not None
+    assert item.closeApproachDateTime == "2026-08-08 12:00"
+    payload = _payload()
+    payload["close_approach_data"][0]["close_approach_date_full"] = "2026-Aug-32 12:00"
+    item = normalize_neo(payload)
+    assert item is not None
+    assert item.closeApproachDateTime is None
+
+
 def test_normalize_neo_treats_negative_magnitudes_as_no_data() -> None:
     # Diameters, speed, and miss distances are magnitudes: a negative
     # value from upstream is bad data, not a measurement. It reads as no
