@@ -485,7 +485,33 @@ def normalize_satnogs(entry: dict[str, Any]) -> dict[str, Any]:
     # Pass the raw value, not str() of it: a JSON float id (25544.0)
     # used to become "25544.0" and fail int(), dropping a good record.
     norad_id = _tle_int(entry.get("norad_cat_id") or line1[2:7])
+    # Same stance as normalize() on the GP path: inclination is an
+    # angle (0-180), RAAN, argument of pericenter, and mean anomaly
+    # are angles (0-360), eccentricity runs 0 to just under 1, and
+    # mean motion cannot be negative. A TLE slot holding a value
+    # outside those ranges is bad data, not a measurement, so it
+    # reads as 0 — the SatNOGS path's "no data" — instead of being
+    # served and plotted off-orbit. (Eccentricity is already bounded
+    # by the implied-decimal format, but the check keeps the two
+    # normalizers from drifting apart again.)
+    inclination = _tle_float(line2[8:16])
+    if not 0 <= inclination <= 180:
+        inclination = 0
+    raan = _tle_float(line2[17:25])
+    if not 0 <= raan <= 360:
+        raan = 0
+    eccentricity = _tle_float(f"0.{line2[26:33].strip()}")
+    if not 0 <= eccentricity < 1:
+        eccentricity = 0
+    arg_pericenter = _tle_float(line2[34:42])
+    if not 0 <= arg_pericenter <= 360:
+        arg_pericenter = 0
+    mean_anomaly = _tle_float(line2[43:51])
+    if not 0 <= mean_anomaly <= 360:
+        mean_anomaly = 0
     mean_motion = _tle_float(line2[52:63])
+    if mean_motion < 0:
+        mean_motion = 0
     slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-") or "satellite"
     return enrich_satellite({
         "id": f"{slug}-{norad_id}",
@@ -493,11 +519,11 @@ def normalize_satnogs(entry: dict[str, Any]) -> dict[str, Any]:
         "noradId": norad_id,
         "objectId": tle_object_id(line1[9:17]),
         "epoch": tle_epoch(line1[18:32]),
-        "inclination": _tle_float(line2[8:16]),
-        "raan": _tle_float(line2[17:25]),
-        "eccentricity": _tle_float(f"0.{line2[26:33].strip()}"),
-        "argPericenter": _tle_float(line2[34:42]),
-        "meanAnomaly": _tle_float(line2[43:51]),
+        "inclination": inclination,
+        "raan": raan,
+        "eccentricity": eccentricity,
+        "argPericenter": arg_pericenter,
+        "meanAnomaly": mean_anomaly,
         "meanMotion": mean_motion,
         # TLE line 1 carries the real drag terms (cols 34-43, 45-52, 54-61);
         # defaulting them to 0 made SatNOGS records report no drag at all.

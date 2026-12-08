@@ -975,6 +975,32 @@ def test_normalize_satnogs_rejects_non_finite_tle_floats() -> None:
     assert normalize_satnogs(ISS)["meanMotion"] == pytest.approx(15.49313226578933)
 
 
+def test_normalize_satnogs_reads_out_of_range_elements_as_no_data() -> None:
+    # The GP path already reads out-of-range orbital elements as no
+    # data; the SatNOGS fallback served them raw, so a bad TLE plotted
+    # an inclination of 999.9999 or a negative mean motion straight
+    # into the catalog. Same ranges as normalize(), same 0 fallback.
+    # Boundary values are real orbits and stay.
+    bad = {**ISS, "tle2": ISS["tle2"][:8] + "999.9999" + ISS["tle2"][16:]}
+    bad = {**bad, "tle2": bad["tle2"][:17] + "400.0000" + bad["tle2"][25:]}
+    bad = {**bad, "tle2": bad["tle2"][:34] + "361.0000" + bad["tle2"][42:]}
+    bad = {**bad, "tle2": bad["tle2"][:43] + "999.9999" + bad["tle2"][51:]}
+    bad = {**bad, "tle2": bad["tle2"][:52] + "-15.4931322" + bad["tle2"][63:]}
+    satellite = normalize_satnogs(bad)
+    assert satellite["inclination"] == 0
+    assert satellite["raan"] == 0
+    assert satellite["argPericenter"] == 0
+    assert satellite["meanAnomaly"] == 0
+    assert satellite["meanMotion"] == 0
+    assert satellite["orbit"] == "OTHER"
+    edge = {**ISS, "tle2": ISS["tle2"][:8] + "180.0000" + ISS["tle2"][16:]}
+    edge = {**edge, "tle2": edge["tle2"][:17] + "360.0000" + edge["tle2"][25:]}
+    satellite = normalize_satnogs(edge)
+    assert satellite["inclination"] == 180
+    assert satellite["raan"] == 360
+    assert satellite["meanMotion"] == pytest.approx(15.49313226578933)
+
+
 def test_gp_decay_date_must_be_a_real_date_string() -> None:
     # A decay date of the wrong type is absent, not a decay: a dict,
     # number, or list DECAY_DATE is truthy, so the GP normalizer used
