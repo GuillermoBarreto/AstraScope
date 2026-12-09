@@ -124,16 +124,25 @@ def normalize_neo(entry: dict[str, Any]) -> NearEarthObject | None:
     approach_date_time = _approach_date_time(approach.get("close_approach_date_full"))
     orbiting_body = (optional_str(approach.get("orbiting_body")) or "").strip() or None
     raw_hazardous = entry.get("is_potentially_hazardous_asteroid")
+    # Diameters, speed, and miss distances are magnitudes: a negative
+    # one from upstream is bad data, not a measurement, so it reads as
+    # no data instead of being served (same stance as the fireball
+    # coordinates, which drop out-of-range readings to None).
+    diameter_min_km = optional_non_negative_float(diameter.get("estimated_diameter_min"))
+    diameter_max_km = optional_non_negative_float(diameter.get("estimated_diameter_max"))
+    # A minimum above the maximum is not a range, it is bad data: the
+    # two ends contradict each other, so neither can be trusted and
+    # both read as no data — the record survives, just without a size.
+    # An equal pair is still a measurement (a zero-width range).
+    if diameter_min_km is not None and diameter_max_km is not None and diameter_min_km > diameter_max_km:
+        diameter_min_km = None
+        diameter_max_km = None
     return NearEarthObject(
         id=neo_id,
         name=raw_name or "Unnamed object",
         nasaJplUrl=nasa_jpl_url,
-        # Diameters, speed, and miss distances are magnitudes: a negative
-        # one from upstream is bad data, not a measurement, so it reads as
-        # no data instead of being served (same stance as the fireball
-        # coordinates, which drop out-of-range readings to None).
-        estimatedDiameterMinKm=optional_non_negative_float(diameter.get("estimated_diameter_min")),
-        estimatedDiameterMaxKm=optional_non_negative_float(diameter.get("estimated_diameter_max")),
+        estimatedDiameterMinKm=diameter_min_km,
+        estimatedDiameterMaxKm=diameter_max_km,
         potentiallyHazardous=raw_hazardous is True,
         closeApproachDate=approach_date,
         closeApproachDateTime=approach_date_time,

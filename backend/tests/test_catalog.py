@@ -217,6 +217,23 @@ def test_normalize_satcat_treats_negative_magnitudes_as_no_data() -> None:    # 
     assert item["radarCrossSection"] == 0
 
 
+def test_normalize_satcat_reads_inverted_apsides_as_no_data() -> None:
+    # Apogee is the farthest point of the orbit and perigee the
+    # nearest: an apogee below the perigee contradicts itself, so
+    # neither value can be trusted and both read as no data. The
+    # record survives, just without the two altitudes. An equal pair
+    # is still a measurement (a circular orbit).
+    item = normalize_satcat(satcat_record(APOGEE="400", PERIGEE="423"))
+    assert item["apogeeKm"] is None
+    assert item["perigeeKm"] is None
+    item = normalize_satcat(satcat_record(APOGEE="423", PERIGEE="423"))
+    assert item["apogeeKm"] == 423
+    assert item["perigeeKm"] == 423
+    item = normalize_satcat(satcat_record())
+    assert item["apogeeKm"] == 423
+    assert item["perigeeKm"] == 416
+
+
 def test_object_type_and_status_classification() -> None:
     assert object_type("PAY") == "PAYLOAD"
     assert object_type("R/B") == "ROCKET_BODY"
@@ -947,6 +964,19 @@ def test_tle_scientific_parses_implied_decimal_exponent() -> None:
     assert main._tle_scientific("        ") == 0.0
     with pytest.raises(ValueError, match="Invalid SatNOGS TLE record"):
         main._tle_scientific("not-a-field")
+
+
+def test_tle_scientific_rejects_short_drag_term_field() -> None:
+    # A drag-term field is a mantissa plus a two-digit exponent, so it
+    # needs at least three characters: a one- or two-character field
+    # used to parse as 0.0 and silently report no drag for a malformed
+    # slot. It is a malformed record instead. A three-character field
+    # (one mantissa digit, two-digit exponent) still parses.
+    with pytest.raises(ValueError, match="Invalid SatNOGS TLE record"):
+        main._tle_scientific("12")
+    with pytest.raises(ValueError, match="Invalid SatNOGS TLE record"):
+        main._tle_scientific("5")
+    assert main._tle_scientific("1-3") == pytest.approx(1e-4)
 
 
 def test_normalize_satnogs_parses_tle_drag_terms() -> None:

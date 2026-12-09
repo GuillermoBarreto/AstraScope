@@ -415,6 +415,32 @@ def test_normalize_neo_treats_negative_magnitudes_as_no_data() -> None:
     assert item.estimatedDiameterMaxKm == 0
 
 
+def test_normalize_neo_reads_inverted_diameter_range_as_no_data() -> None:
+    # A minimum above the maximum is not a range: the two ends
+    # contradict each other, so neither can be trusted and both read
+    # as no data. The record survives, just without a size. An equal
+    # pair is still a measurement.
+    payload = _payload()
+    payload["estimated_diameter"]["kilometers"]["estimated_diameter_min"] = 0.5
+    payload["estimated_diameter"]["kilometers"]["estimated_diameter_max"] = 0.2
+    item = normalize_neo(payload)
+    assert item is not None
+    assert item.estimatedDiameterMinKm is None
+    assert item.estimatedDiameterMaxKm is None
+    # A normal range and an equal pair are untouched.
+    item = normalize_neo(_payload())
+    assert item is not None
+    assert item.estimatedDiameterMinKm == 0.1
+    assert item.estimatedDiameterMaxKm == 0.2
+    payload = _payload()
+    payload["estimated_diameter"]["kilometers"]["estimated_diameter_min"] = 0.2
+    payload["estimated_diameter"]["kilometers"]["estimated_diameter_max"] = 0.2
+    item = normalize_neo(payload)
+    assert item is not None
+    assert item.estimatedDiameterMinKm == 0.2
+    assert item.estimatedDiameterMaxKm == 0.2
+
+
 def test_optional_non_negative_float() -> None:
     from backend.app.core.parsing import optional_non_negative_float
     assert optional_non_negative_float(-1) is None
