@@ -350,6 +350,16 @@ def normalize_satcat(entry: dict[str, Any]) -> dict[str, Any]:
     # is no data, like the non-finite values optional_float rejects.
     if mean_motion is not None and not math.isfinite(mean_motion):
         mean_motion = None
+    # Apogee is the orbit's farthest point and perigee its nearest: an
+    # apogee below the perigee contradicts itself, so neither value can
+    # be trusted and both read as no data — the record survives, just
+    # without the two altitudes. An equal pair is still a measurement
+    # (a circular orbit).
+    apogee_km = optional_non_negative_float(entry.get("APOGEE"))
+    perigee_km = optional_non_negative_float(entry.get("PERIGEE"))
+    if apogee_km is not None and perigee_km is not None and apogee_km < perigee_km:
+        apogee_km = None
+        perigee_km = None
     catalog_type = object_type(entry.get("OBJECT_TYPE"))
     data_status = (optional_str(entry.get("DATA_STATUS_CODE")) or "").strip() or None
     return {
@@ -367,8 +377,8 @@ def normalize_satcat(entry: dict[str, Any]) -> dict[str, Any]:
         "decayDate": decay_date,
         "orbitalPeriodMinutes": period,
         "inclination": inclination,
-        "apogeeKm": optional_non_negative_float(entry.get("APOGEE")),
-        "perigeeKm": optional_non_negative_float(entry.get("PERIGEE")),
+        "apogeeKm": apogee_km,
+        "perigeeKm": perigee_km,
         "radarCrossSection": optional_non_negative_float(entry.get("RCS")),
         "orbitClass": orbit_class(mean_motion) if mean_motion else "OTHER",
         # SATCAT metadata can describe an orbit without carrying a current GP
