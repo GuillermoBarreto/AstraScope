@@ -966,6 +966,19 @@ def test_tle_scientific_parses_implied_decimal_exponent() -> None:
         main._tle_scientific("not-a-field")
 
 
+def test_tle_scientific_rejects_short_drag_term_field() -> None:
+    # A drag-term field is a mantissa plus a two-digit exponent, so it
+    # needs at least three characters: a one- or two-character field
+    # used to parse as 0.0 and silently report no drag for a malformed
+    # slot. It is a malformed record instead. A three-character field
+    # (one mantissa digit, two-digit exponent) still parses.
+    with pytest.raises(ValueError, match="Invalid SatNOGS TLE record"):
+        main._tle_scientific("12")
+    with pytest.raises(ValueError, match="Invalid SatNOGS TLE record"):
+        main._tle_scientific("5")
+    assert main._tle_scientific("1-3") == pytest.approx(1e-4)
+
+
 def test_normalize_satnogs_parses_tle_drag_terms() -> None:
     # SatNOGS TLE line 1 carries real drag terms; they must not be
     # hardcoded to 0 like before.
