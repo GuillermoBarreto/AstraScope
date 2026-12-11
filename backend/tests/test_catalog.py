@@ -180,6 +180,16 @@ def test_normalize_satcat_reads_garbage_dates_as_no_data() -> None:
     assert item["operationalStatus"] == "DECAYED"
 
 
+def test_normalize_satcat_reads_datetime_launch_and_decay_dates() -> None:
+    # Same shape as the NEO approach-date fix: a full ISO datetime
+    # carries an unambiguous date part, so take it instead of dropping
+    # the date. Garbage still reads as no date (see the test above).
+    item = normalize_satcat(satcat_record(
+        LAUNCH_DATE="1998-11-20T00:00:00", DECAY_DATE="2020-01-01T12:00:00Z"))
+    assert item["launchDate"] == "1998-11-20"
+    assert item["decayDate"] == "2020-01-01"
+    assert item["operationalStatus"] == "DECAYED"
+
 
 def test_normalize_satcat_tiny_period_is_not_leo() -> None:
     # 1440 / 1e-320 overflows to inf (float division raises nothing),

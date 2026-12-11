@@ -329,8 +329,16 @@ def _satcat_date(value: Any) -> str | None:
     try:
         datetime.strptime(text, "%Y-%m-%d")
     except ValueError:
+        pass
+    else:
+        return text
+    # A full ISO datetime carries an unambiguous date part: take it, the
+    # way the NEO approach-date fix does for the same shape. A string
+    # that is not a date or a datetime at all still reads as no date.
+    try:
+        return datetime.fromisoformat(text).date().isoformat()
+    except ValueError:
         return None
-    return text
 
 
 def normalize_satcat(entry: dict[str, Any]) -> dict[str, Any]:
