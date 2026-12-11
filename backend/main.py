@@ -214,7 +214,18 @@ def _gp_int(value: Any) -> int:
     try:
         return int(value)
     except (TypeError, ValueError, OverflowError):
+        pass
+    # A JSON producer may emit the id as the string "25544.0": int()
+    # rejects the fraction, but the id is unambiguous — parse it as a
+    # float first, like _tle_int does for real numbers. Non-finite
+    # floats (inf, nan, or an overflowing exponent) still read as 0.
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
         return 0
+    if not math.isfinite(number):
+        return 0
+    return int(number)
 
 
 def normalize(entry: dict[str, Any], orbit_source: str = "celestrak-gp") -> dict[str, Any]:
