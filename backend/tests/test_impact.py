@@ -360,6 +360,28 @@ def test_fireball_timestamp_with_spaced_offset_keeps_the_offset() -> None:
     assert item.id == "2026-08-01T01-02-03-10.0-20.0"
 
 
+def test_fireball_fractional_timestamp_with_spaced_offset_is_kept() -> None:
+    # Issue #128: a stamp with fractional seconds and a spaced offset
+    # ("...T01:02:03.5 +00:00") is valid ISO-8601, but
+    # datetime.fromisoformat rejects the space before the offset once
+    # fractions are present, so the row was dropped as garbage. The row
+    # survives with its timestamp, and the id carries the fractional
+    # second like the other notations of the same instant carry theirs.
+    fields = ["date", "lat", "lat-dir", "lon", "lon-dir", "alt", "energy", "impact-e", "vx", "vy", "vz"]
+    item = normalize_fireball(fields, ["2026-08-01T01:02:03.5 +00:00", "10", "N", "20", "E", "30", "2.5", "0.1", "3", "4", "0"])
+    assert item is not None
+    assert item.dateTime == "2026-08-01T01:02:03.5 +00:00"
+    assert item.id == "2026-08-01T01-02-03.5-10.0-20.0"
+    # Same shape with a space separator instead of the T, and with the
+    # fractional second but no offset at all: both must survive too.
+    item = normalize_fireball(fields, ["2026-08-01 01:02:03.5 +00:00", "10", "N", "20", "E", "30", "2.5", "0.1", "3", "4", "0"])
+    assert item is not None
+    assert item.dateTime == "2026-08-01T01:02:03.5 +00:00"
+    item = normalize_fireball(fields, ["2026-08-01 01:02:03.5", "10", "N", "20", "E", "30", "2.5", "0.1", "3", "4", "0"])
+    assert item is not None
+    assert item.dateTime == "2026-08-01T01:02:03.5Z"
+
+
 def test_fireball_id_derives_from_normalized_datetime() -> None:
     # The id slug must come from the already-normalized dateTime, not the raw
     # upstream stamp: a bare "Z" designator must not leak into the id, and
