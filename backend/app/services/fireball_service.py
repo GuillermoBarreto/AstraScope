@@ -55,14 +55,26 @@ def normalize_fireball(fields: list[str], row: list[Any]) -> Fireball | None:
     timestamp = timestamp.strip()
     if not timestamp:
         return None
-    # Replace only the first space: a stamp with a space before its
-    # offset ("... 01:02:03 +00:00") used to become "...T01:02:03T+00:00"
-    # and the whole row was dropped as garbage (issue #102).
-    date_time = timestamp.replace(" ", "T", 1)
+    # Replace the space between date and time only: a stamp with a space
+    # before its offset ("... 01:02:03 +00:00") used to become
+    # "...T01:02:03T+00:00" and the whole row was dropped as garbage
+    # (issue #102). A space before an offset (or a trailing Z) is not
+    # a date/time separator, so it is left alone — replacing it would
+    # turn a stamp that already carries a T
+    # ("2026-08-01T01:02:03.5 +00:00") into "...03.5T+00:00".
+    date_time = re.sub(r" (?![+-]|[Zz]$)", "T", timestamp, count=1)
     if not TZ_SUFFIX.search(date_time):
         date_time += "Z"
+    # A fractional-seconds stamp with a spaced offset
+    # ("...T01:02:03.5 +00:00") is valid ISO-8601, but fromisoformat
+    # rejects the space before the offset once fractions are present, so
+    # the row was dropped as garbage (issue #128). Check the parse on a
+    # copy with that space removed; the served dateTime keeps the
+    # upstream spelling, the way the spaced offset without fractions
+    # already does (issue #102).
+    parse_candidate = re.sub(r"\s+(?=[+-]|[Zz]$)", "", date_time)
     try:
-        datetime.fromisoformat(date_time.replace("Z", "+00:00").replace("z", "+00:00"))
+        datetime.fromisoformat(parse_candidate.replace("Z", "+00:00").replace("z", "+00:00"))
     except ValueError:
         return None
     latitude = optional_float(record.get("lat"))

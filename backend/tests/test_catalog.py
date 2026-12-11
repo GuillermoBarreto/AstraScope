@@ -180,6 +180,17 @@ def test_normalize_satcat_reads_garbage_dates_as_no_data() -> None:
     assert item["operationalStatus"] == "DECAYED"
 
 
+def test_normalize_satcat_reads_datetime_launch_and_decay_dates() -> None:
+    # Same shape as the NEO approach-date fix: a full ISO datetime
+    # carries an unambiguous date part, so take it instead of dropping
+    # the date. Garbage still reads as no date (see the test above).
+    item = normalize_satcat(satcat_record(
+        LAUNCH_DATE="1998-11-20T00:00:00", DECAY_DATE="2020-01-01T12:00:00Z"))
+    assert item["launchDate"] == "1998-11-20"
+    assert item["decayDate"] == "2020-01-01"
+    assert item["operationalStatus"] == "DECAYED"
+
+
 def test_normalize_satcat_tiny_period_is_not_leo() -> None:
     # 1440 / 1e-320 overflows to inf (float division raises nothing),
     # and orbit_class maps inf to LEO: a nonsense period used to label
@@ -311,6 +322,28 @@ def test_gp_int_rejects_non_finite_float_ids() -> None:
         "OBJECT_TYPE": "PAYLOAD",
     }, "space-track")
     assert item["noradId"] == 0
+
+
+def test_gp_int_accepts_decimal_string_ids() -> None:
+    # A JSON producer may emit the catalog id as the string "25544.0":
+    # int() rejects the fraction, so the record dropped even though the
+    # id is unambiguous — parse it as a float first, like _tle_int does
+    # for real numbers. Garbage and non-finite values still read as 0.
+    assert _gp_int("25544.0") == 25544
+    assert _gp_int("25544.9") == 25544
+    assert _gp_int("25544") == 25544
+    assert _gp_int(25544.0) == 25544
+    assert _gp_int("1e400") == 0
+    assert _gp_int("nan") == 0
+    item = normalize({
+        "OBJECT_NAME": "SARAMAGO",
+        "OBJECT_ID": "2026-999A",
+        "NORAD_CAT_ID": "25544.0",
+        "EPOCH": "2026-08-01T00:00:00Z",
+        "MEAN_MOTION": 15.1,
+        "OBJECT_TYPE": "PAYLOAD",
+    }, "space-track")
+    assert item["noradId"] == 25544
 
 
 def test_metadata_without_current_elements_is_not_propagable() -> None:
