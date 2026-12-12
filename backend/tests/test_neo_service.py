@@ -190,6 +190,23 @@ def test_optional_float_rejects_booleans() -> None:
     assert optional_float(10 ** 400) is None
 
 
+def test_optional_float_rejects_underscores() -> None:
+    # float("1_0") is 10.0 in Python, so an underscore in a numeric
+    # upstream field used to parse as a measurement instead of malformed
+    # input. Underscores read as no data, the way garbage strings
+    # already do; plain numbers, decimals, and padded numbers still
+    # parse, and a real int still passes through untouched.
+    from backend.app.core.parsing import optional_float
+    assert optional_float("1_0") is None
+    assert optional_float("1_000") is None
+    assert optional_float("_10") is None
+    assert optional_float("1_0.5") is None
+    assert optional_float("10") == 10.0
+    assert optional_float("1.5") == 1.5
+    assert optional_float(" 3 ") == 3.0
+    assert optional_float(10) == 10.0
+
+
 def test_normalize_neo_treats_non_string_id_and_name_as_absent() -> None:
     # Issue #69, continued: a dict id / list name used to be str()-coerced
     # into garbage ("{...}") instead of treated as absent, so the fallback

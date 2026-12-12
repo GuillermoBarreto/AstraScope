@@ -11,8 +11,13 @@ def optional_float(value: Any) -> float | None:
     (nan >= x is always False), so they are treated as invalid input. Booleans
     are rejected too: float(True) is 1.0, so a JSON true in a numeric upstream
     field would silently become 1.0 instead of being treated as malformed.
+    Underscores are rejected for the same reason: float("1_0") is 10.0, so an
+    underscore in a numeric upstream field would silently parse as a
+    measurement instead of being treated as malformed input.
     """
     if isinstance(value, bool):
+        return None
+    if isinstance(value, str) and "_" in value:
         return None
     try:
         result = float(value) if value not in (None, "") else None
