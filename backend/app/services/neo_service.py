@@ -45,7 +45,15 @@ def _approach_date_time(value: Any) -> str | None:
             return text
         except ValueError:
             continue
-    return None
+    # An ISO datetime ("2026-08-08T12:00:00", with an optional Z or
+    # offset) is a valid display stamp too: the approach date above
+    # already takes the date part of one, but this stamp still read as
+    # no data. A bare date has no time to display, so it stays absent.
+    try:
+        datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    return text if "T" in text or " " in text else None
 
 
 def normalize_neo(entry: dict[str, Any]) -> NearEarthObject | None:

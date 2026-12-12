@@ -432,6 +432,32 @@ def test_normalize_neo_reads_unparseable_approach_datetime_as_no_data() -> None:
     assert item.closeApproachDateTime is None
 
 
+def test_normalize_neo_keeps_iso_approach_datetime() -> None:
+    # The display stamp accepted the NeoWs shapes and space-separated
+    # ISO stamps, but an ISO datetime ("2026-08-08T12:00:00") read as
+    # no data — even though the approach date now takes the date part
+    # of one. It is kept and served unchanged; a Z or an offset rides
+    # along, and garbage still reads as no data.
+    payload = _payload()
+    payload["close_approach_data"][0]["close_approach_date_full"] = "2026-08-08T12:00:00"
+    item = normalize_neo(payload)
+    assert item is not None
+    assert item.closeApproachDateTime == "2026-08-08T12:00:00"
+    payload["close_approach_data"][0]["close_approach_date_full"] = "2026-08-08T12:00:00Z"
+    item = normalize_neo(payload)
+    assert item is not None
+    assert item.closeApproachDateTime == "2026-08-08T12:00:00Z"
+    payload["close_approach_data"][0]["close_approach_date_full"] = "2026-08-08T12:00:00+00:00"
+    item = normalize_neo(payload)
+    assert item is not None
+    assert item.closeApproachDateTime == "2026-08-08T12:00:00+00:00"
+    # A bare date has no time to display, so it stays absent.
+    payload["close_approach_data"][0]["close_approach_date_full"] = "2026-08-08"
+    item = normalize_neo(payload)
+    assert item is not None
+    assert item.closeApproachDateTime is None
+
+
 def test_normalize_neo_treats_negative_magnitudes_as_no_data() -> None:
     # Diameters, speed, and miss distances are magnitudes: a negative
     # value from upstream is bad data, not a measurement. It reads as no
