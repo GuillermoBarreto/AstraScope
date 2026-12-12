@@ -190,6 +190,23 @@ def test_optional_float_rejects_booleans() -> None:
     assert optional_float(10 ** 400) is None
 
 
+def test_optional_float_rejects_underscores() -> None:
+    # float("1_0") is 10.0 in Python, so an underscore in a numeric
+    # upstream field used to parse as a measurement instead of malformed
+    # input. Underscores read as no data, the way garbage strings
+    # already do; plain numbers, decimals, and padded numbers still
+    # parse, and a real int still passes through untouched.
+    from backend.app.core.parsing import optional_float
+    assert optional_float("1_0") is None
+    assert optional_float("1_000") is None
+    assert optional_float("_10") is None
+    assert optional_float("1_0.5") is None
+    assert optional_float("10") == 10.0
+    assert optional_float("1.5") == 1.5
+    assert optional_float(" 3 ") == 3.0
+    assert optional_float(10) == 10.0
+
+
 def test_normalize_neo_treats_non_string_id_and_name_as_absent() -> None:
     # Issue #69, continued: a dict id / list name used to be str()-coerced
     # into garbage ("{...}") instead of treated as absent, so the fallback
@@ -282,6 +299,36 @@ def test_normalize_neo_parses_dates_not_strings() -> None:
     item = normalize_neo(payload)
     assert item is not None
     assert item.closeApproachDate == "2026-09-02"
+
+
+def test_normalize_neo_accepts_iso_datetime_approach_date() -> None:
+    # The approach date used to parse with %Y-%m-%d only, so an ISO
+    # datetime ("2026-08-08T12:00:00") dropped the approach — and the
+    # object with it when it was the only one — even though the date
+    # part is unambiguous. The date part is taken and the record
+    # survives; a space-separated datetime and one with an offset
+    # behave the same, and garbage still drops the approach.
+    payload = _payload(close_approach_data=[
+        {"close_approach_date": "2026-08-08T12:00:00",
+         "close_approach_date_full": "2026-Aug-08 12:00",
+         "relative_velocity": {"kilometers_per_second": "12.5"},
+         "miss_distance": {"kilometers": "384400", "lunar": "1.0"},
+         "orbiting_body": "Earth"},
+    ])
+    item = normalize_neo(payload)
+    assert item is not None
+    assert item.closeApproachDate == "2026-08-08"
+    payload["close_approach_data"][0]["close_approach_date"] = "2026-08-08 12:00:00"
+    item = normalize_neo(payload)
+    assert item is not None
+    assert item.closeApproachDate == "2026-08-08"
+    payload["close_approach_data"][0]["close_approach_date"] = "2026-08-08T12:00:00+00:00"
+    item = normalize_neo(payload)
+    assert item is not None
+    assert item.closeApproachDate == "2026-08-08"
+    payload["close_approach_data"][0]["close_approach_date"] = "not-a-date"
+    item = normalize_neo(payload)
+    assert item is None
 
 
 def test_normalize_neo_skips_unparseable_dates() -> None:
@@ -380,6 +427,32 @@ def test_normalize_neo_reads_unparseable_approach_datetime_as_no_data() -> None:
     assert item.closeApproachDateTime == "2026-08-08 12:00"
     payload = _payload()
     payload["close_approach_data"][0]["close_approach_date_full"] = "2026-Aug-32 12:00"
+    item = normalize_neo(payload)
+    assert item is not None
+    assert item.closeApproachDateTime is None
+
+
+def test_normalize_neo_keeps_iso_approach_datetime() -> None:
+    # The display stamp accepted the NeoWs shapes and space-separated
+    # ISO stamps, but an ISO datetime ("2026-08-08T12:00:00") read as
+    # no data — even though the approach date now takes the date part
+    # of one. It is kept and served unchanged; a Z or an offset rides
+    # along, and garbage still reads as no data.
+    payload = _payload()
+    payload["close_approach_data"][0]["close_approach_date_full"] = "2026-08-08T12:00:00"
+    item = normalize_neo(payload)
+    assert item is not None
+    assert item.closeApproachDateTime == "2026-08-08T12:00:00"
+    payload["close_approach_data"][0]["close_approach_date_full"] = "2026-08-08T12:00:00Z"
+    item = normalize_neo(payload)
+    assert item is not None
+    assert item.closeApproachDateTime == "2026-08-08T12:00:00Z"
+    payload["close_approach_data"][0]["close_approach_date_full"] = "2026-08-08T12:00:00+00:00"
+    item = normalize_neo(payload)
+    assert item is not None
+    assert item.closeApproachDateTime == "2026-08-08T12:00:00+00:00"
+    # A bare date has no time to display, so it stays absent.
+    payload["close_approach_data"][0]["close_approach_date_full"] = "2026-08-08"
     item = normalize_neo(payload)
     assert item is not None
     assert item.closeApproachDateTime is None
