@@ -301,6 +301,36 @@ def test_normalize_neo_parses_dates_not_strings() -> None:
     assert item.closeApproachDate == "2026-09-02"
 
 
+def test_normalize_neo_accepts_iso_datetime_approach_date() -> None:
+    # The approach date used to parse with %Y-%m-%d only, so an ISO
+    # datetime ("2026-08-08T12:00:00") dropped the approach — and the
+    # object with it when it was the only one — even though the date
+    # part is unambiguous. The date part is taken and the record
+    # survives; a space-separated datetime and one with an offset
+    # behave the same, and garbage still drops the approach.
+    payload = _payload(close_approach_data=[
+        {"close_approach_date": "2026-08-08T12:00:00",
+         "close_approach_date_full": "2026-Aug-08 12:00",
+         "relative_velocity": {"kilometers_per_second": "12.5"},
+         "miss_distance": {"kilometers": "384400", "lunar": "1.0"},
+         "orbiting_body": "Earth"},
+    ])
+    item = normalize_neo(payload)
+    assert item is not None
+    assert item.closeApproachDate == "2026-08-08"
+    payload["close_approach_data"][0]["close_approach_date"] = "2026-08-08 12:00:00"
+    item = normalize_neo(payload)
+    assert item is not None
+    assert item.closeApproachDate == "2026-08-08"
+    payload["close_approach_data"][0]["close_approach_date"] = "2026-08-08T12:00:00+00:00"
+    item = normalize_neo(payload)
+    assert item is not None
+    assert item.closeApproachDate == "2026-08-08"
+    payload["close_approach_data"][0]["close_approach_date"] = "not-a-date"
+    item = normalize_neo(payload)
+    assert item is None
+
+
 def test_normalize_neo_skips_unparseable_dates() -> None:
     payload = _payload(close_approach_data=[
         {"close_approach_date": "not-a-date",

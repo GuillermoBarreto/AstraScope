@@ -73,7 +73,14 @@ def normalize_neo(entry: dict[str, Any]) -> NearEarthObject | None:
         try:
             parsed = datetime.strptime(raw_date.strip(), "%Y-%m-%d").date()
         except ValueError:
-            continue
+            # An ISO datetime ("2026-08-08T12:00:00") carries an
+            # unambiguous date part: take it instead of dropping the
+            # approach — and the object with it when it is the only
+            # one. Anything fromisoformat cannot read is still skipped.
+            try:
+                parsed = datetime.fromisoformat(raw_date.strip()).date()
+            except ValueError:
+                continue
         dated.append((parsed, a))
     if not dated:
         return None
