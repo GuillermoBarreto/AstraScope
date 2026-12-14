@@ -1411,3 +1411,19 @@ def test_gp_garbage_decay_date_does_not_mark_decayed() -> None:
     assert normalize({**base, "DECAY_DATE": "2020-01-01"})["operationalStatus"] == "DECAYED"
     assert normalize({**base, "DECAY_DATE": "2020-01-01T12:00:00Z"})["operationalStatus"] == "DECAYED"
 
+
+def test_public_catalog_cache_rejects_records_missing_orbit_class(tmp_path, monkeypatch) -> None:
+    # Same class as issue #93: filter_catalog_objects indexes
+    # item["orbitClass"] for the orbit filter, but the cache validator
+    # never required it, so a hand-seeded record without one passed
+    # validation and then KeyErrored that endpoint. It reads as a miss
+    # now, so public_catalog re-syncs instead of serving a 500.
+    cache_file = tmp_path / "public-catalog.json"
+    monkeypatch.setattr(main, "PUBLIC_CATALOG_CACHE_FILE", cache_file)
+    record = normalize_satcat(satcat_record())
+    del record["orbitClass"]
+    cache_file.write_text(json.dumps({"objects": [record], "updatedAt": "2026-08-29T00:00:00+00:00"}), encoding="utf-8")
+    assert main.read_public_catalog_cache() is None
+    record["orbitClass"] = "LEO"
+    cache_file.write_text(json.dumps({"objects": [record], "updatedAt": "2026-08-29T00:00:00+00:00"}), encoding="utf-8")
+    assert main.read_public_catalog_cache() is not None

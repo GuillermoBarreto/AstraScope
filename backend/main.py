@@ -646,6 +646,12 @@ def _valid_catalog_record(item: Any) -> bool:
             and "objectType" in item
             and "operationalStatus" in item
             and "decayDate" in item
+            # filter_catalog_objects indexes item["orbitClass"] for the
+            # orbit filter, so a record without one passed validation
+            # and then KeyErrored that endpoint — same class as the
+            # dataSources check below. normalize_satcat always writes
+            # it as a string.
+            and isinstance(item.get("orbitClass"), str)
             and isinstance(item.get("dataSources"), dict))
 
 
