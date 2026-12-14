@@ -89,8 +89,15 @@ def normalize_fireball(fields: list[str], row: list[Any]) -> Fireball | None:
         return value.strip().upper() if isinstance(value, str) else ""
     if latitude is not None and _direction(record.get("lat-dir")) == "S":
         latitude = -abs(latitude)
+    if latitude is not None and _direction(record.get("lat-dir")) == "N":
+        # The flag wins in both directions: an already-signed -10
+        # flagged N used to stay -10 and plot in the southern
+        # hemisphere the flag says it is not in.
+        latitude = abs(latitude)
     if longitude is not None and _direction(record.get("lon-dir")) == "W":
         longitude = -abs(longitude)
+    if longitude is not None and _direction(record.get("lon-dir")) == "E":
+        longitude = abs(longitude)
     # A latitude outside +/-90 or a longitude outside +/-180 is not a
     # location: the feed occasionally carries a bad coordinate, and
     # serving it plots the event off the map (issue #117). Treat the bad
