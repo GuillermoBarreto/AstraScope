@@ -1370,3 +1370,24 @@ def test_disk_cache_rejects_non_string_name_operator_orbit(tmp_path, monkeypatch
         sparse.pop(field, None)
     cache_file.write_text(json.dumps({"schemaVersion": main.CACHE_SCHEMA_VERSION, "satellites": [sparse], "updatedAt": "2026-08-05T12:00:00+00:00", "upstream": "spacetrack"}), encoding="utf-8")
     assert main.read_disk_cache() is not None
+
+
+def test_numeric_parsers_reject_underscore_strings() -> None:
+    # Issue #131: int()/float() accept Python-style digit grouping, so
+    # "25_544" parsed as a real NORAD id and "1_5.5" as a real TLE
+    # element. No upstream feed writes numbers that way; an underscore
+    # string is garbage and reads as no data, like "ABC" already does.
+    assert _gp_int("25_544") == 0
+    assert _gp_int("25544_0.0") == 0
+    assert main._gp_float("1_5") == 0
+    with pytest.raises(ValueError):
+        main._tle_int("25_544")
+    with pytest.raises(ValueError):
+        main._tle_float("1_5.5")
+    with pytest.raises(ValueError):
+        main._tle_scientific("1218_3-3")
+    # Plain numbers still parse.
+    assert _gp_int("25544") == 25544
+    assert main._tle_int("25544") == 25544
+    assert main._tle_float("15.5") == 15.5
+

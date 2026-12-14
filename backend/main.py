@@ -211,6 +211,12 @@ def _gp_int(value: Any) -> int:
     """
     if isinstance(value, bool):
         return 0
+    if isinstance(value, str) and "_" in value:
+        # int("25_544") is 25544: digit grouping is a Python literal
+        # spelling, not something a provider sends (issue #131). The
+        # float fallback below would accept it too, so reject it here
+        # and let it read as no data, like "ABC" already does.
+        return 0
     try:
         return int(value)
     except (TypeError, ValueError, OverflowError):
@@ -423,6 +429,11 @@ def _tle_int(text: Any) -> int:
         if not math.isfinite(text):
             raise ValueError("Invalid SatNOGS TLE record")
         return int(text)
+    if isinstance(text, str) and "_" in text:
+        # int("25_544") parses via Python digit grouping, which no TLE
+        # field uses (issue #131); it is a malformed record, like any
+        # other unparseable slot.
+        raise ValueError("Invalid SatNOGS TLE record")
     try:
         return int(text)
     except (TypeError, ValueError, OverflowError) as exc:
@@ -440,6 +451,11 @@ def _tle_float(text: str) -> float:
     malformed record, so the per-record skip in the SatNOGS fetcher
     drops it instead.
     """
+    if isinstance(text, str) and "_" in text:
+        # float("1_5.5") parses via Python digit grouping, which no TLE
+        # field uses (issue #131); a malformed record, like the
+        # non-finite case below.
+        raise ValueError("Invalid SatNOGS TLE record")
     try:
         value = float(text)
     except (TypeError, ValueError) as exc:
@@ -460,6 +476,11 @@ def _tle_scientific(text: str) -> float:
     field = text.strip()
     if not field:
         return 0.0
+    if "_" in field:
+        # The mantissa goes through float(), which accepts digit
+        # grouping ("1218_3-3"); no TLE field is written that way
+        # (issue #131), so it is a malformed record.
+        raise ValueError("Invalid SatNOGS TLE record")
     sign = -1.0 if field.startswith("-") else 1.0
     digits = field.lstrip("+-")
     # The format is a mantissa plus a two-digit exponent, so a field
