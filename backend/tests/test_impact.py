@@ -488,3 +488,18 @@ def test_fireball_out_of_range_coordinates_are_no_data() -> None:
     assert item.latitude == 90
     assert item.longitude == 180
     assert item.locationDescription is not None
+
+
+def test_fireball_north_east_flags_win_over_signed_coordinates() -> None:
+    # The direction flag must win over an already-signed value (see the
+    # signed-coordinates test above), but only S/W were applied: a
+    # "-10" latitude flagged N stayed -10 and plotted in the southern
+    # hemisphere the flag says it is not in. N/E force the positive
+    # sign the same way S/W force the negative one.
+    fields = ["date", "lat", "lat-dir", "lon", "lon-dir", "alt", "energy", "impact-e", "vx", "vy", "vz"]
+    item = normalize_fireball(fields, ["2026-08-01 01:02:03", "-10", "N", "-20", "E", "30", "2.5", "0.1", "3", "4", "0"])
+    assert item is not None
+    assert item.latitude == 10
+    assert item.longitude == 20
+    assert "N" in (item.locationDescription or "")
+    assert "E" in (item.locationDescription or "")
