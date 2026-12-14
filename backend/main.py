@@ -309,7 +309,11 @@ def normalize(entry: dict[str, Any], orbit_source: str = "celestrak-gp") -> dict
         "countryCode": country_code,
         "internationalDesignator": object_id or None,
         "objectType": object_type(entry.get("OBJECT_TYPE", "PAYLOAD")),
-        "operationalStatus": operational_status(entry.get("OPS_STATUS_CODE"), entry.get("DECAY_DATE")),
+        # Validate the decay date the way the SATCAT path does: the raw
+        # string went straight to operational_status, so any non-blank
+        # garbage ("not-a-date") marked the record DECAYED. A date that
+        # does not parse is absent, like a wrong-typed one already is.
+        "operationalStatus": operational_status(entry.get("OPS_STATUS_CODE"), _satcat_date(entry.get("DECAY_DATE"))),
         "hasOrbitalData": True,
         "orbitalDataUpdatedAt": epoch,
         "dataSources": {"orbit": orbit_source},

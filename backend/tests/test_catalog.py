@@ -1391,3 +1391,23 @@ def test_numeric_parsers_reject_underscore_strings() -> None:
     assert main._tle_int("25544") == 25544
     assert main._tle_float("15.5") == 15.5
 
+
+def test_gp_garbage_decay_date_does_not_mark_decayed() -> None:
+    # The SATCAT path validates DECAY_DATE through _satcat_date, but the
+    # GP path passed the raw string to operational_status, so any
+    # non-blank garbage ("not-a-date", "2020-13-45") marked the record
+    # DECAYED. A decay date that does not parse is absent, the same way
+    # a wrong-typed one already is.
+    base = {
+        "OBJECT_NAME": "ISS (ZARYA)",
+        "OBJECT_ID": "1998-067A",
+        "NORAD_CAT_ID": 25544,
+        "EPOCH": "2026-08-01T00:00:00Z",
+        "MEAN_MOTION": 15.5,
+        "OPS_STATUS_CODE": "+",
+    }
+    for bad_decay in ("not-a-date", "2020-13-45", "2020-02-30"):
+        assert normalize({**base, "DECAY_DATE": bad_decay})["operationalStatus"] == "ACTIVE"
+    assert normalize({**base, "DECAY_DATE": "2020-01-01"})["operationalStatus"] == "DECAYED"
+    assert normalize({**base, "DECAY_DATE": "2020-01-01T12:00:00Z"})["operationalStatus"] == "DECAYED"
+
