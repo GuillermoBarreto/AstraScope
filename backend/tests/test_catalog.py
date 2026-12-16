@@ -1443,3 +1443,16 @@ def test_future_dated_cache_is_not_fresh() -> None:
     age = main._cache_timestamp_age(past)
     assert age is not None and age.total_seconds() > 0
 
+
+def test_cache_write_failure_does_not_raise(tmp_path, monkeypatch) -> None:
+    # The fetchers write the disk cache after a successful upstream
+    # sync; a read-only/full disk raised OSError out of the write,
+    # which fetch_primary_catalog/public_catalog read as a provider
+    # failure and threw away the catalog they had just fetched. The
+    # cache is an optimization: a failed write is logged, not fatal.
+    blocker = tmp_path / "blocker"
+    blocker.write_text("not a directory", encoding="utf-8")
+    monkeypatch.setattr(main, "CACHE_FILE", blocker / "active-satellites.json")
+    monkeypatch.setattr(main, "PUBLIC_CATALOG_CACHE_FILE", blocker / "public-catalog.json")
+    main.write_disk_cache([{"noradId": 25544}], "2026-08-05T12:00:00+00:00", "celestrak")
+    main.write_public_catalog_cache([{"noradId": 25544}], "2026-08-05T12:00:00+00:00")

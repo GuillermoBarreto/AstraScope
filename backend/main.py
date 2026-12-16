@@ -677,18 +677,25 @@ def read_disk_cache() -> tuple[list[dict[str, Any]], str, str] | None:
 
 
 def write_disk_cache(satellites: list[dict[str, Any]], updated_at: str, upstream: str) -> None:
-    CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
-    temporary = CACHE_FILE.with_suffix(".tmp")
-    temporary.write_text(
-        json.dumps({
-            "schemaVersion": CACHE_SCHEMA_VERSION,
-            "satellites": satellites,
-            "updatedAt": updated_at,
-            "upstream": upstream,
-        }),
-        encoding="utf-8",
-    )
-    temporary.replace(CACHE_FILE)
+    # Best-effort: this runs after a successful upstream sync, and a
+    # read-only or full disk raising OSError here was read by the
+    # callers as a provider failure, discarding the catalog that had
+    # just been fetched. Log and serve the data uncached instead.
+    try:
+        CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
+        temporary = CACHE_FILE.with_suffix(".tmp")
+        temporary.write_text(
+            json.dumps({
+                "schemaVersion": CACHE_SCHEMA_VERSION,
+                "satellites": satellites,
+                "updatedAt": updated_at,
+                "upstream": upstream,
+            }),
+            encoding="utf-8",
+        )
+        temporary.replace(CACHE_FILE)
+    except OSError as exc:
+        logger.warning("orbital cache write failed (%s): %s", type(exc).__name__, exc)
 
 
 def read_public_catalog_cache() -> tuple[list[dict[str, Any]], str] | None:
@@ -710,13 +717,18 @@ def read_public_catalog_cache() -> tuple[list[dict[str, Any]], str] | None:
 
 
 def write_public_catalog_cache(objects: list[dict[str, Any]], updated_at: str) -> None:
-    PUBLIC_CATALOG_CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
-    temporary = PUBLIC_CATALOG_CACHE_FILE.with_suffix(".tmp")
-    temporary.write_text(
-        json.dumps({"objects": objects, "updatedAt": updated_at}, separators=(",", ":")),
-        encoding="utf-8",
-    )
-    temporary.replace(PUBLIC_CATALOG_CACHE_FILE)
+    # Best-effort, like write_disk_cache: a failed write must not turn
+    # a successful SATCAT sync into an unavailable catalog.
+    try:
+        PUBLIC_CATALOG_CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
+        temporary = PUBLIC_CATALOG_CACHE_FILE.with_suffix(".tmp")
+        temporary.write_text(
+            json.dumps({"objects": objects, "updatedAt": updated_at}, separators=(",", ":")),
+            encoding="utf-8",
+        )
+        temporary.replace(PUBLIC_CATALOG_CACHE_FILE)
+    except OSError as exc:
+        logger.warning("public catalog cache write failed (%s): %s", type(exc).__name__, exc)
 
 
 def _cache_timestamp_age(updated_at: str) -> timedelta | None:
