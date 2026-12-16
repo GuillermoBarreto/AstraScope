@@ -677,18 +677,25 @@ def read_disk_cache() -> tuple[list[dict[str, Any]], str, str] | None:
 
 
 def write_disk_cache(satellites: list[dict[str, Any]], updated_at: str, upstream: str) -> None:
-    CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
-    temporary = CACHE_FILE.with_suffix(".tmp")
-    temporary.write_text(
-        json.dumps({
-            "schemaVersion": CACHE_SCHEMA_VERSION,
-            "satellites": satellites,
-            "updatedAt": updated_at,
-            "upstream": upstream,
-        }),
-        encoding="utf-8",
-    )
-    temporary.replace(CACHE_FILE)
+    # Best-effort: this runs after a successful upstream sync, and a
+    # read-only or full disk raising OSError here was read by the
+    # callers as a provider failure, discarding the catalog that had
+    # just been fetched. Log and serve the data uncached instead.
+    try:
+        CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
+        temporary = CACHE_FILE.with_suffix(".tmp")
+        temporary.write_text(
+            json.dumps({
+                "schemaVersion": CACHE_SCHEMA_VERSION,
+                "satellites": satellites,
+                "updatedAt": updated_at,
+                "upstream": upstream,
+            }),
+            encoding="utf-8",
+        )
+        temporary.replace(CACHE_FILE)
+    except OSError as exc:
+        logger.warning("orbital cache write failed (%s): %s", type(exc).__name__, exc)
 
 
 def read_public_catalog_cache() -> tuple[list[dict[str, Any]], str] | None:
@@ -710,13 +717,18 @@ def read_public_catalog_cache() -> tuple[list[dict[str, Any]], str] | None:
 
 
 def write_public_catalog_cache(objects: list[dict[str, Any]], updated_at: str) -> None:
-    PUBLIC_CATALOG_CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
-    temporary = PUBLIC_CATALOG_CACHE_FILE.with_suffix(".tmp")
-    temporary.write_text(
-        json.dumps({"objects": objects, "updatedAt": updated_at}, separators=(",", ":")),
-        encoding="utf-8",
-    )
-    temporary.replace(PUBLIC_CATALOG_CACHE_FILE)
+    # Best-effort, like write_disk_cache: a failed write must not turn
+    # a successful SATCAT sync into an unavailable catalog.
+    try:
+        PUBLIC_CATALOG_CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
+        temporary = PUBLIC_CATALOG_CACHE_FILE.with_suffix(".tmp")
+        temporary.write_text(
+            json.dumps({"objects": objects, "updatedAt": updated_at}, separators=(",", ":")),
+            encoding="utf-8",
+        )
+        temporary.replace(PUBLIC_CATALOG_CACHE_FILE)
+    except OSError as exc:
+        logger.warning("public catalog cache write failed (%s): %s", type(exc).__name__, exc)
 
 
 def _cache_timestamp_age(updated_at: str) -> timedelta | None:
@@ -725,8 +737,8 @@ def _cache_timestamp_age(updated_at: str) -> timedelta | None:
     Cache files live on disk and can be hand-seeded; subtracting an
     offset-naive datetime from an aware one raises TypeError, which would
     surface as an unhandled 500 on every catalog endpoint. Normalize naive
-    stamps to UTC instead of crashing. Returns None when unparseable so the
-    caller falls through to a fresh sync.
+    stamps to UTC instead of crashing. Returns None when unparseable or
+    future-dated so the caller falls through to a fresh sync.
     """
     try:
         parsed = datetime.fromisoformat(updated_at)
@@ -734,7 +746,13 @@ def _cache_timestamp_age(updated_at: str) -> timedelta | None:
         return None
     if parsed.tzinfo is None:
         parsed = parsed.replace(tzinfo=timezone.utc)
-    return datetime.now(timezone.utc) - parsed
+    age = datetime.now(timezone.utc) - parsed
+    # A future stamp (hand-seeded, or written before a clock correction)
+    # gives a negative age, which passes every "< TTL" freshness check:
+    # the cache would count as fresh until that future instant plus the
+    # TTL and no re-sync would run in between. Treat it like an
+    # unparseable stamp so callers sync, serving it only as stale.
+    return age if age.total_seconds() >= 0 else None
 
 
 @lru_cache(maxsize=1)

@@ -503,3 +503,16 @@ def test_fireball_north_east_flags_win_over_signed_coordinates() -> None:
     assert item.longitude == 20
     assert "N" in (item.locationDescription or "")
     assert "E" in (item.locationDescription or "")
+
+
+def test_fireball_date_only_timestamp_is_rejected() -> None:
+    # A bare date carries no time of day, but fromisoformat reads it
+    # as midnight and TZ_SUFFIX even matched the "-01" day as a zone
+    # offset, so the row was served with dateTime "2026-08-01" and an
+    # id slug of "2026-08" with the day eaten. CNEOS stamps always
+    # carry a time; a date-only row is malformed, like a garbage one.
+    fields = ["date", "lat", "lat-dir", "lon", "lon-dir", "alt", "energy", "impact-e", "vx", "vy", "vz"]
+    for stamp in ("2026-08-01", "2026-08-01Z", "2026-08-01+00:00"):
+        assert normalize_fireball(fields, [stamp, "10", "N", "20", "E", "30", "2.5", "0.1", "3", "4", "0"]) is None
+    item = normalize_fireball(fields, ["2026-08-01 01:02:03", "10", "N", "20", "E", "30", "2.5", "0.1", "3", "4", "0"])
+    assert item is not None and item.id.startswith("2026-08-01T01-02-03")

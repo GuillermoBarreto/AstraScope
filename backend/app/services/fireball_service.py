@@ -77,6 +77,13 @@ def normalize_fireball(fields: list[str], row: list[Any]) -> Fireball | None:
         datetime.fromisoformat(parse_candidate.replace("Z", "+00:00").replace("z", "+00:00"))
     except ValueError:
         return None
+    # A bare date ("2026-08-01", with or without a zone) parses above
+    # as midnight, but it carries no time of day — and TZ_SUFFIX
+    # matches its "-01" day as a zone offset, so the id slug below
+    # ate the day ("2026-08"). CNEOS stamps always carry a time; a
+    # date-only row is malformed, like a garbage stamp.
+    if not re.search(r"[T ]\d", timestamp):
+        return None
     latitude = optional_float(record.get("lat"))
     longitude = optional_float(record.get("lon"))
     # Use -abs(): the API sometimes already returns a signed value alongside
