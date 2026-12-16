@@ -725,8 +725,8 @@ def _cache_timestamp_age(updated_at: str) -> timedelta | None:
     Cache files live on disk and can be hand-seeded; subtracting an
     offset-naive datetime from an aware one raises TypeError, which would
     surface as an unhandled 500 on every catalog endpoint. Normalize naive
-    stamps to UTC instead of crashing. Returns None when unparseable so the
-    caller falls through to a fresh sync.
+    stamps to UTC instead of crashing. Returns None when unparseable or
+    future-dated so the caller falls through to a fresh sync.
     """
     try:
         parsed = datetime.fromisoformat(updated_at)
@@ -734,7 +734,13 @@ def _cache_timestamp_age(updated_at: str) -> timedelta | None:
         return None
     if parsed.tzinfo is None:
         parsed = parsed.replace(tzinfo=timezone.utc)
-    return datetime.now(timezone.utc) - parsed
+    age = datetime.now(timezone.utc) - parsed
+    # A future stamp (hand-seeded, or written before a clock correction)
+    # gives a negative age, which passes every "< TTL" freshness check:
+    # the cache would count as fresh until that future instant plus the
+    # TTL and no re-sync would run in between. Treat it like an
+    # unparseable stamp so callers sync, serving it only as stale.
+    return age if age.total_seconds() >= 0 else None
 
 
 @lru_cache(maxsize=1)

@@ -1427,3 +1427,19 @@ def test_public_catalog_cache_rejects_records_missing_orbit_class(tmp_path, monk
     record["orbitClass"] = "LEO"
     cache_file.write_text(json.dumps({"objects": [record], "updatedAt": "2026-08-29T00:00:00+00:00"}), encoding="utf-8")
     assert main.read_public_catalog_cache() is not None
+
+
+def test_future_dated_cache_is_not_fresh() -> None:
+    # A hand-seeded (or clock-skewed) updatedAt in the future gave a
+    # negative age, which is < CACHE_SECONDS, so the cache counted as
+    # fresh until that future instant plus the TTL and no re-sync ever
+    # ran. A future stamp is unusable, like an unparseable one: callers
+    # fall through to a sync and only serve it as stale on failure.
+    from datetime import datetime, timedelta, timezone
+
+    future = (datetime.now(timezone.utc) + timedelta(days=30)).isoformat()
+    assert main._cache_timestamp_age(future) is None
+    past = (datetime.now(timezone.utc) - timedelta(minutes=5)).isoformat()
+    age = main._cache_timestamp_age(past)
+    assert age is not None and age.total_seconds() > 0
+
