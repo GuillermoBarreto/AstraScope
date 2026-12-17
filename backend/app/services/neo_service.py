@@ -1,6 +1,6 @@
 import hashlib
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, time, timedelta, timezone
 from functools import lru_cache
 from typing import Any
 from urllib.parse import urlencode
@@ -56,6 +56,27 @@ def _approach_date_time(value: Any) -> str | None:
     return text if "T" in text or " " in text else None
 
 
+def _approach_time(value: Any) -> time | None:
+    """Time of day from a close_approach_date_full stamp, or None.
+
+    Only used to order same-day approaches, so an unparseable or
+    missing stamp is simply unknown — the caller sorts it last for
+    that day instead of dropping an approach whose date is usable.
+    """
+    text = (optional_str(value) or "").strip()
+    if not text:
+        return None
+    for fmt in ("%Y-%b-%d %H:%M", "%Y-%b-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d %H:%M:%S"):
+        try:
+            return datetime.strptime(text, fmt).time()
+        except ValueError:
+            continue
+    try:
+        return datetime.fromisoformat(text.replace("Z", "+00:00").replace("z", "+00:00")).time()
+    except ValueError:
+        return None
+
+
 def normalize_neo(entry: dict[str, Any]) -> NearEarthObject | None:
     approaches = entry.get("close_approach_data")
     if not isinstance(approaches, list) or not approaches:
@@ -92,7 +113,14 @@ def normalize_neo(entry: dict[str, Any]) -> NearEarthObject | None:
         dated.append((parsed, a))
     if not dated:
         return None
-    parsed_date, approach = min(dated, key=lambda pair: pair[0])
+    # Same-day approaches order by their full timestamp: date alone
+    # kept upstream order, so an 18:00 pass listed before a 06:00 one
+    # was served as the next approach. An unknown time sorts last for
+    # its day; the date itself still decides across days.
+    parsed_date, approach = min(
+        dated,
+        key=lambda pair: (pair[0], _approach_time(pair[1].get("close_approach_date_full")) or time.max),
+    )
     # Normalize to zero-padded ISO so the feed sort in fetch_neos (which
     # compares date strings) orders these the same way.
     approach_date = parsed_date.isoformat()

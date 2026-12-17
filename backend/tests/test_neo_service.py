@@ -567,3 +567,28 @@ def test_fetch_neos_caps_days_at_nasa_seven_day_max(monkeypatch) -> None:
     start = date.fromisoformat(query["start_date"][0])
     end = date.fromisoformat(query["end_date"][0])
     assert (end - start).days == 6
+
+
+def test_normalize_neo_same_day_approaches_pick_earliest_time() -> None:
+    # Approaches were ordered by date only, so two approaches on the
+    # same day kept upstream order: an 18:00 approach listed before a
+    # 06:00 one was served as the next close approach, with its
+    # velocity/miss distance, even though the earlier pass comes
+    # first. The full timestamp breaks the same-day tie.
+    entry = {
+        "id": "1", "name": "X",
+        "estimated_diameter": {"kilometers": {}},
+        "close_approach_data": [
+            {"close_approach_date": "2026-08-08", "close_approach_date_full": "2026-Aug-08 18:00",
+             "relative_velocity": {"kilometers_per_second": "20"}, "miss_distance": {"kilometers": "200"},
+             "orbiting_body": "Earth"},
+            {"close_approach_date": "2026-08-08", "close_approach_date_full": "2026-Aug-08 06:00",
+             "relative_velocity": {"kilometers_per_second": "10"}, "miss_distance": {"kilometers": "100"},
+             "orbiting_body": "Earth"},
+        ],
+    }
+    item = normalize_neo(entry)
+    assert item is not None
+    assert item.closeApproachDateTime == "2026-Aug-08 06:00"
+    assert item.relativeVelocityKmS == 10
+    assert item.missDistanceKm == 100

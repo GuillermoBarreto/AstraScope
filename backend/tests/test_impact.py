@@ -516,3 +516,20 @@ def test_fireball_date_only_timestamp_is_rejected() -> None:
         assert normalize_fireball(fields, [stamp, "10", "N", "20", "E", "30", "2.5", "0.1", "3", "4", "0"]) is None
     item = normalize_fireball(fields, ["2026-08-01 01:02:03", "10", "N", "20", "E", "30", "2.5", "0.1", "3", "4", "0"])
     assert item is not None and item.id.startswith("2026-08-01T01-02-03")
+
+
+def test_fireball_location_hemisphere_matches_rounded_value() -> None:
+    # Just south/west of the equator/meridian (-0.04) the value rounds
+    # to 0.0 at one decimal but kept the S/W letter from the sign, so
+    # the label read "0.0° S, 0.0° W". The hemisphere has to follow the
+    # rounded value that is actually shown; a value that still rounds
+    # away from zero keeps its real hemisphere.
+    fields = ["date", "lat", "lat-dir", "lon", "lon-dir", "alt", "energy", "impact-e", "vx", "vy", "vz"]
+    item = normalize_fireball(fields, ["2026-08-01 01:02:03", "0.04", "S", "0.04", "W", "30", "2.5", "0.1", "3", "4", "0"])
+    assert item is not None
+    assert item.latitude == -0.04
+    assert item.longitude == -0.04
+    assert item.locationDescription == "0.0° N, 0.0° E"
+    item = normalize_fireball(fields, ["2026-08-01 01:02:03", "0.06", "S", "0.06", "W", "30", "2.5", "0.1", "3", "4", "0"])
+    assert item is not None
+    assert item.locationDescription == "0.1° S, 0.1° W"
