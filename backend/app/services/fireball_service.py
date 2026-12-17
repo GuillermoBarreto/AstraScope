@@ -124,7 +124,13 @@ def normalize_fireball(fields: list[str], row: list[Any]) -> Fireball | None:
     velocity = math.sqrt(sum(value * value for value in components)) if all(value is not None for value in components) else None
     if velocity is not None and not math.isfinite(velocity):
         velocity = None
-    location = f"{abs(latitude):.1f}° {'N' if latitude >= 0 else 'S'}, {abs(longitude):.1f}° {'E' if longitude >= 0 else 'W'}" if latitude is not None and longitude is not None else None
+    # The hemisphere letter follows the rounded value on show, not
+    # the raw sign: -0.04 renders as "0.0" at one decimal, and
+    # "0.0° S, 0.0° W" claims a hemisphere the number no longer
+    # supports. A value that rounds to 0.0 reads as N/E, like zero.
+    def _hemisphere(value: float, positive: str, negative: str) -> str:
+        return positive if value >= 0 or f"{abs(value):.1f}" == "0.0" else negative
+    location = f"{abs(latitude):.1f}° {_hemisphere(latitude, 'N', 'S')}, {abs(longitude):.1f}° {_hemisphere(longitude, 'E', 'W')}" if latitude is not None and longitude is not None else None
     # Build the id from the already-normalized date_time, not the raw
     # timestamp, and strip the timezone designator with the same shared
     # TZ_SUFFIX pattern used for the Z-append check above: a designator that
