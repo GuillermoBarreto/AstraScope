@@ -1456,3 +1456,27 @@ def test_cache_write_failure_does_not_raise(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(main, "PUBLIC_CATALOG_CACHE_FILE", blocker / "public-catalog.json")
     main.write_disk_cache([{"noradId": 25544}], "2026-08-05T12:00:00+00:00", "celestrak")
     main.write_public_catalog_cache([{"noradId": 25544}], "2026-08-05T12:00:00+00:00")
+
+
+def test_empty_disk_cache_reads_as_a_miss(tmp_path, monkeypatch) -> None:
+    # Issue #134: all() of an empty list is True, so a cache file with
+    # satellites/objects [] and a fresh updatedAt was served as a fresh
+    # catalog of total 0 instead of re-syncing. The fetchers raise on
+    # zero records, so an empty cache is corrupt, not a real catalog.
+    cache_file = tmp_path / "active-satellites.json"
+    monkeypatch.setattr(main, "CACHE_FILE", cache_file)
+    cache_file.write_text(json.dumps({
+        "schemaVersion": main.CACHE_SCHEMA_VERSION,
+        "satellites": [],
+        "updatedAt": "2026-08-05T12:00:00+00:00",
+        "upstream": "celestrak",
+    }), encoding="utf-8")
+    assert main.read_disk_cache() is None
+
+    public_file = tmp_path / "public-catalog.json"
+    monkeypatch.setattr(main, "PUBLIC_CATALOG_CACHE_FILE", public_file)
+    public_file.write_text(json.dumps({
+        "objects": [],
+        "updatedAt": "2026-08-05T12:00:00+00:00",
+    }), encoding="utf-8")
+    assert main.read_public_catalog_cache() is None

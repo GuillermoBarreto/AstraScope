@@ -669,7 +669,11 @@ def read_disk_cache() -> tuple[list[dict[str, Any]], str, str] | None:
         # catch, so it 500ed every endpoint that reads the cache instead
         # of reading as a miss like the other malformed-cache cases. A
         # wrong-typed upstream is absent, not a crash.
-        if isinstance(satellites, list) and all(_valid_orbital_record(item) for item in satellites) and isinstance(updated_at, str) and isinstance(upstream, str) and upstream in {"celestrak", "spacetrack", "satnogs"}:
+        # An empty list passes all() vacuously, but the fetchers raise
+        # on zero records, so an empty cache file is corrupt: with a
+        # fresh updatedAt it was served as a fresh catalog of total 0
+        # instead of re-syncing (issue #134). Empty reads as a miss.
+        if isinstance(satellites, list) and satellites and all(_valid_orbital_record(item) for item in satellites) and isinstance(updated_at, str) and isinstance(upstream, str) and upstream in {"celestrak", "spacetrack", "satnogs"}:
             return satellites, updated_at, upstream
     except (OSError, json.JSONDecodeError, AttributeError):
         pass
@@ -709,7 +713,9 @@ def read_public_catalog_cache() -> tuple[list[dict[str, Any]], str] | None:
         # holds for a dict missing the keys those endpoints index
         # (issue #93): normalize() always writes them, so a record
         # without them is corrupt, not a sparse-but-valid entry.
-        if isinstance(objects, list) and all(_valid_catalog_record(item) for item in objects) and isinstance(updated_at, str):
+        # Empty is a miss here too, for the same reason as
+        # read_disk_cache above (issue #134).
+        if isinstance(objects, list) and objects and all(_valid_catalog_record(item) for item in objects) and isinstance(updated_at, str):
             return objects, updated_at
     except (OSError, json.JSONDecodeError, AttributeError):
         pass
