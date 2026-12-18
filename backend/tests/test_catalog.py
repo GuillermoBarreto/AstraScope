@@ -1190,6 +1190,33 @@ def test_gp_normalization_treats_whitespace_only_string_fields_as_absent() -> No
     assert item["countryCode"] == "US"
 
 
+def test_gp_normalization_unparseable_epoch_reads_as_absent() -> None:
+    # Issue #136: the GP epoch was only stripped, so a garbage EPOCH
+    # string was served as-is in epoch/orbitalDataUpdatedAt, where the
+    # frontend renders it as an invalid date. SATCAT dates already go
+    # through _satcat_date; an epoch that does not parse is absent the
+    # same way, and a real one (Z, offset, or fractional) is untouched.
+    for garbage in ("not-a-date", "2026-13-01T00:00:00Z", "2026-08-01T99:99:99"):
+        item = normalize({
+            "OBJECT_NAME": "ISS (ZARYA)",
+            "NORAD_CAT_ID": 25544,
+            "EPOCH": garbage,
+            "MEAN_MOTION": 15.5,
+        })
+        assert item["epoch"] == ""
+        assert item["orbitalDataUpdatedAt"] == ""
+    for epoch in ("2026-08-01T00:00:00Z", "2026-08-01T00:00:00.123456",
+                  "2026-08-01T00:00:00+00:00"):
+        item = normalize({
+            "OBJECT_NAME": "ISS (ZARYA)",
+            "NORAD_CAT_ID": 25544,
+            "EPOCH": epoch,
+            "MEAN_MOTION": 15.5,
+        })
+        assert item["epoch"] == epoch
+        assert item["orbitalDataUpdatedAt"] == epoch
+
+
 def test_normalize_rejects_non_finite_and_garbage_floats() -> None:    # Issue #73: normalize() called float() directly, so "inf"/"nan"
     # sailed into the catalog (breaking JSON output and numeric filters)
     # and a garbage string raised ValueError and dropped the record.
