@@ -798,7 +798,20 @@ def fetch_public_catalog(cache_window: int) -> tuple[list[dict[str, Any]], str]:
     # NORAD_CAT_ID) must not abort the whole sync and leave stale cache for
     # all (mirrors the per-record skips in the orbital catalog fetches).
     objects = []
-    for row in csv.DictReader(io.StringIO(content)):
+    reader = csv.DictReader(io.StringIO(content))
+    while True:
+        try:
+            row = next(reader)
+        except StopIteration:
+            break
+        except csv.Error:
+            # A field past csv's 128 KiB limit raises csv.Error from the
+            # iteration itself, not from normalize_satcat — and csv.Error
+            # is not a ValueError, so it escaped public_catalog's except
+            # clause and 500ed every catalog endpoint. The reader resumes
+            # at the next row, so skip the oversized one like the other
+            # malformed rows.
+            continue
         try:
             item = normalize_satcat(row)
         except (ValueError, TypeError):

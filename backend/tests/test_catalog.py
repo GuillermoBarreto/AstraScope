@@ -688,6 +688,48 @@ def test_public_catalog_skips_malformed_rows_individually(tmp_path, monkeypatch)
     assert updated_at
 
 
+def test_public_catalog_skips_oversized_csv_row(tmp_path, monkeypatch) -> None:
+    # A SATCAT field past csv's 128 KiB limit raises csv.Error while the
+    # DictReader is being iterated — not a ValueError, so it escaped
+    # public_catalog's except clause and 500ed every catalog endpoint
+    # instead of skipping that one row like the other malformed rows.
+    monkeypatch.setattr(main, "PUBLIC_CATALOG_CACHE_FILE", tmp_path / "public-catalog.json")
+    main.fetch_public_catalog.cache_clear()
+
+    fieldnames = list(satcat_record().keys())
+    buffer = io.StringIO()
+    writer = csv.DictWriter(buffer, fieldnames=fieldnames)
+    writer.writeheader()
+    writer.writerow(satcat_record())
+    writer.writerow(satcat_record(OBJECT_NAME="x" * 200_000, NORAD_CAT_ID="99999"))
+    writer.writerow(satcat_record(OBJECT_NAME="OBJECT 2", NORAD_CAT_ID="2"))
+
+    class FakeResponse:
+        def __init__(self, body: bytes):
+            self._body = body
+
+        def read(self) -> bytes:
+            return self._body
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args) -> bool:
+            return False
+
+    monkeypatch.setattr(
+        main, "urlopen",
+        lambda request, timeout=None, context=None: FakeResponse(buffer.getvalue().encode("utf-8")),
+    )
+    try:
+        objects, updated_at = main.fetch_public_catalog(1)
+    finally:
+        main.fetch_public_catalog.cache_clear()
+
+    assert [item["noradId"] for item in objects] == [25544, 2]
+    assert updated_at
+
+
 def test_fetch_catalog_rejects_non_list_payload(monkeypatch, tmp_path) -> None:
     # A non-list CelesTrak payload (e.g. an upstream error object) must raise
     # instead of serving an empty sync labeled "celestrak" with no error.
