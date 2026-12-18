@@ -688,6 +688,48 @@ def test_public_catalog_skips_malformed_rows_individually(tmp_path, monkeypatch)
     assert updated_at
 
 
+def test_public_catalog_skips_oversized_csv_row(tmp_path, monkeypatch) -> None:
+    # A SATCAT field past csv's 128 KiB limit raises csv.Error while the
+    # DictReader is being iterated — not a ValueError, so it escaped
+    # public_catalog's except clause and 500ed every catalog endpoint
+    # instead of skipping that one row like the other malformed rows.
+    monkeypatch.setattr(main, "PUBLIC_CATALOG_CACHE_FILE", tmp_path / "public-catalog.json")
+    main.fetch_public_catalog.cache_clear()
+
+    fieldnames = list(satcat_record().keys())
+    buffer = io.StringIO()
+    writer = csv.DictWriter(buffer, fieldnames=fieldnames)
+    writer.writeheader()
+    writer.writerow(satcat_record())
+    writer.writerow(satcat_record(OBJECT_NAME="x" * 200_000, NORAD_CAT_ID="99999"))
+    writer.writerow(satcat_record(OBJECT_NAME="OBJECT 2", NORAD_CAT_ID="2"))
+
+    class FakeResponse:
+        def __init__(self, body: bytes):
+            self._body = body
+
+        def read(self) -> bytes:
+            return self._body
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args) -> bool:
+            return False
+
+    monkeypatch.setattr(
+        main, "urlopen",
+        lambda request, timeout=None, context=None: FakeResponse(buffer.getvalue().encode("utf-8")),
+    )
+    try:
+        objects, updated_at = main.fetch_public_catalog(1)
+    finally:
+        main.fetch_public_catalog.cache_clear()
+
+    assert [item["noradId"] for item in objects] == [25544, 2]
+    assert updated_at
+
+
 def test_fetch_catalog_rejects_non_list_payload(monkeypatch, tmp_path) -> None:
     # A non-list CelesTrak payload (e.g. an upstream error object) must raise
     # instead of serving an empty sync labeled "celestrak" with no error.
@@ -1188,6 +1230,33 @@ def test_gp_normalization_treats_whitespace_only_string_fields_as_absent() -> No
     assert item["internationalDesignator"] == "1998-067A"
     assert item["epoch"] == "2026-08-01T00:00:00Z"
     assert item["countryCode"] == "US"
+
+
+def test_gp_normalization_unparseable_epoch_reads_as_absent() -> None:
+    # Issue #136: the GP epoch was only stripped, so a garbage EPOCH
+    # string was served as-is in epoch/orbitalDataUpdatedAt, where the
+    # frontend renders it as an invalid date. SATCAT dates already go
+    # through _satcat_date; an epoch that does not parse is absent the
+    # same way, and a real one (Z, offset, or fractional) is untouched.
+    for garbage in ("not-a-date", "2026-13-01T00:00:00Z", "2026-08-01T99:99:99"):
+        item = normalize({
+            "OBJECT_NAME": "ISS (ZARYA)",
+            "NORAD_CAT_ID": 25544,
+            "EPOCH": garbage,
+            "MEAN_MOTION": 15.5,
+        })
+        assert item["epoch"] == ""
+        assert item["orbitalDataUpdatedAt"] == ""
+    for epoch in ("2026-08-01T00:00:00Z", "2026-08-01T00:00:00.123456",
+                  "2026-08-01T00:00:00+00:00"):
+        item = normalize({
+            "OBJECT_NAME": "ISS (ZARYA)",
+            "NORAD_CAT_ID": 25544,
+            "EPOCH": epoch,
+            "MEAN_MOTION": 15.5,
+        })
+        assert item["epoch"] == epoch
+        assert item["orbitalDataUpdatedAt"] == epoch
 
 
 def test_normalize_rejects_non_finite_and_garbage_floats() -> None:    # Issue #73: normalize() called float() directly, so "inf"/"nan"

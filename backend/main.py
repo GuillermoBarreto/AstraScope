@@ -234,6 +234,30 @@ def _gp_int(value: Any) -> int:
     return int(number)
 
 
+def _gp_epoch(value: Any) -> str:
+    """A GP epoch string, or "" when it is not a parseable timestamp.
+
+    The epoch was only stripped, so a garbage EPOCH ("not-a-date") was
+    served as-is in epoch/orbitalDataUpdatedAt and rendered as an
+    invalid date (issue #136). SATCAT launch/decay dates already read
+    as absent when they do not parse (_satcat_date); the epoch is the
+    same kind of bad data. A stamp that parses is served unchanged, so
+    the provider's spelling (Z, offset, fractional seconds) never
+    drifts.
+    """
+    text = (optional_str(value) or "").strip()
+    if not text:
+        return ""
+    # fromisoformat only learned the Z designator in 3.11; spell it as
+    # an offset for the check, the way the fireball/NEO parsers do.
+    candidate = text[:-1] + "+00:00" if text[-1] in "Zz" else text
+    try:
+        datetime.fromisoformat(candidate)
+    except ValueError:
+        return ""
+    return text
+
+
 def normalize(entry: dict[str, Any], orbit_source: str = "celestrak-gp") -> dict[str, Any]:
     # A missing key used to be bypassed by an explicit null: str(None)
     # is the literal "None", so a null OBJECT_NAME produced a satellite
@@ -284,7 +308,7 @@ def normalize(entry: dict[str, Any], orbit_source: str = "celestrak-gp") -> dict
     # OBJECT_ID, EPOCH, or COUNTRY_CODE is truthy, so it used to sail
     # past the falsy fallbacks and get served as "   ".
     object_id = (optional_str(entry.get("OBJECT_ID")) or "").strip()
-    epoch = (optional_str(entry.get("EPOCH")) or "").strip()
+    epoch = _gp_epoch(entry.get("EPOCH"))
     country_code = (optional_str(entry.get("COUNTRY_CODE")) or "").strip() or "Unknown"
     slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-") or "satellite"
     return enrich_satellite({
@@ -774,7 +798,20 @@ def fetch_public_catalog(cache_window: int) -> tuple[list[dict[str, Any]], str]:
     # NORAD_CAT_ID) must not abort the whole sync and leave stale cache for
     # all (mirrors the per-record skips in the orbital catalog fetches).
     objects = []
-    for row in csv.DictReader(io.StringIO(content)):
+    reader = csv.DictReader(io.StringIO(content))
+    while True:
+        try:
+            row = next(reader)
+        except StopIteration:
+            break
+        except csv.Error:
+            # A field past csv's 128 KiB limit raises csv.Error from the
+            # iteration itself, not from normalize_satcat — and csv.Error
+            # is not a ValueError, so it escaped public_catalog's except
+            # clause and 500ed every catalog endpoint. The reader resumes
+            # at the next row, so skip the oversized one like the other
+            # malformed rows.
+            continue
         try:
             item = normalize_satcat(row)
         except (ValueError, TypeError):
