@@ -212,6 +212,35 @@ def test_fireball_boolean_count_returns_structured_error(monkeypatch) -> None:
     assert body["error"]["code"] == "UPSTREAM_UNAVAILABLE"
 
 
+def test_fireball_negative_or_fractional_count_returns_structured_error(monkeypatch) -> None:
+    # Issue #138: the count was checked for bool/non-numeric, but int()
+    # happily took -1 (served as a good sync with the rows attached),
+    # -0.5 (truncated to 0, a quiet empty feed), and 1.9 (truncated
+    # to 1). A count cannot be negative or fractional, so all three
+    # are malformed data like "many" already is.
+    for bad_count in (-1, -0.5, 1.9):
+        monkeypatch.setattr(
+            fireball_service,
+            "urlopen",
+            lambda *args, **kwargs: _FakeJsonResponse(json.dumps(_fireball_payload(bad_count)).encode()),
+        )
+        fireball_service._fetch_fireballs_cached.cache_clear()
+        body = TestClient(app).get("/api/impact/fireballs?days=33").json()
+        assert body["fireballs"] == []
+        assert body["source"] == "unavailable"
+        assert body["error"]["code"] == "UPSTREAM_UNAVAILABLE"
+    # An integral float count is still a count and keeps working.
+    monkeypatch.setattr(
+        fireball_service,
+        "urlopen",
+        lambda *args, **kwargs: _FakeJsonResponse(json.dumps(_fireball_payload(1.0)).encode()),
+    )
+    fireball_service._fetch_fireballs_cached.cache_clear()
+    body = TestClient(app).get("/api/impact/fireballs?days=33").json()
+    assert len(body["fireballs"]) == 1
+    assert body["error"] is None
+
+
 def test_fireball_zero_count_returns_empty_without_error(monkeypatch) -> None:
     monkeypatch.setattr(
         fireball_service,
