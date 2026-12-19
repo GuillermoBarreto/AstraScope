@@ -592,3 +592,43 @@ def test_normalize_neo_same_day_approaches_pick_earliest_time() -> None:
     assert item.closeApproachDateTime == "2026-Aug-08 06:00"
     assert item.relativeVelocityKmS == 10
     assert item.missDistanceKm == 100
+
+
+def test_normalize_neo_same_day_approaches_order_by_utc_not_wall_clock() -> None:
+    # The same-day tiebreak compared wall-clock times and dropped UTC
+    # offsets, so 06:00+05:00 (01:00Z) sorted after 03:00Z and the
+    # later pass was served as the next approach. Offset stamps have
+    # to be compared as the UTC instant they name; a naive stamp is
+    # already UTC, the way NeoWs normally sends it.
+    entry = {
+        "id": "1", "name": "X",
+        "estimated_diameter": {"kilometers": {}},
+        "close_approach_data": [
+            {"close_approach_date": "2026-08-08", "close_approach_date_full": "2026-08-08T03:00:00Z",
+             "relative_velocity": {"kilometers_per_second": "10"}, "miss_distance": {"kilometers": "100"},
+             "orbiting_body": "Earth"},
+            {"close_approach_date": "2026-08-08", "close_approach_date_full": "2026-08-08T06:00:00+05:00",
+             "relative_velocity": {"kilometers_per_second": "20"}, "miss_distance": {"kilometers": "200"},
+             "orbiting_body": "Earth"},
+        ],
+    }
+    item = normalize_neo(entry)
+    assert item is not None
+    assert item.closeApproachDateTime == "2026-08-08T06:00:00+05:00"
+    assert item.relativeVelocityKmS == 20
+    # The other direction: 01:00-05:00 is 06:00Z, after 03:00Z, even
+    # though its wall clock reads earlier.
+    entry["close_approach_data"][1]["close_approach_date_full"] = "2026-08-08T01:00:00-05:00"
+    item = normalize_neo(entry)
+    assert item is not None
+    assert item.closeApproachDateTime == "2026-08-08T03:00:00Z"
+    assert item.relativeVelocityKmS == 10
+    # An offset can push the instant into the previous UTC day:
+    # 01:00+05:00 on the 8th is 20:00Z on the 7th, still before
+    # 03:00Z on the 8th, so the full instant decides, not the
+    # converted time of day alone.
+    entry["close_approach_data"][1]["close_approach_date_full"] = "2026-08-08T01:00:00+05:00"
+    item = normalize_neo(entry)
+    assert item is not None
+    assert item.closeApproachDateTime == "2026-08-08T01:00:00+05:00"
+    assert item.relativeVelocityKmS == 20
