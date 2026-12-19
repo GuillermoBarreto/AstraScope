@@ -192,7 +192,16 @@ def _fetch_fireballs_cached(days: int, cache_window: int) -> list[Fireball]:
         # every other numeric field this codebase parses.
         if isinstance(raw_count, bool):
             raise ValueError("JPL Fireball API returned malformed data")
+        # int() alone took a negative count at face value (-1 served
+        # the rows as a good sync, -0.5 truncated to a quiet empty
+        # feed) and truncated a fractional one (1.9 read as 1). A
+        # count cannot be either, so both are malformed data too
+        # (issue #138). An integral float (1.0) is still a count.
+        if isinstance(raw_count, float) and not raw_count.is_integer():
+            raise ValueError("JPL Fireball API returned malformed data")
         count = int(raw_count)
+        if count < 0:
+            raise ValueError("JPL Fireball API returned malformed data")
     except (TypeError, ValueError, OverflowError) as exc:
         # A non-numeric count is malformed data, not a stray error
         # escaping as an unhandled 500: keep it a structured upstream
