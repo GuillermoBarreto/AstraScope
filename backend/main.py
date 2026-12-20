@@ -217,6 +217,11 @@ def _gp_int(value: Any) -> int:
         # float fallback below would accept it too, so reject it here
         # and let it read as no data, like "ABC" already does.
         return 0
+    if isinstance(value, float) and not value.is_integer():
+        # int(25544.9) truncates to 25544: a fractional id is not the
+        # truncated object's id, it is no data (issue #140). NaN and
+        # inf are not integers either, so they land here too.
+        return 0
     try:
         return int(value)
     except (TypeError, ValueError, OverflowError):
@@ -224,12 +229,14 @@ def _gp_int(value: Any) -> int:
     # A JSON producer may emit the id as the string "25544.0": int()
     # rejects the fraction, but the id is unambiguous — parse it as a
     # float first, like _tle_int does for real numbers. Non-finite
-    # floats (inf, nan, or an overflowing exponent) still read as 0.
+    # floats (inf, nan, or an overflowing exponent) still read as 0,
+    # and so does a fractional one ("25544.9", issue #140): only an
+    # integral value is an id.
     try:
         number = float(value)
     except (TypeError, ValueError, OverflowError):
         return 0
-    if not math.isfinite(number):
+    if not math.isfinite(number) or not number.is_integer():
         return 0
     return int(number)
 

@@ -330,7 +330,6 @@ def test_gp_int_accepts_decimal_string_ids() -> None:
     # id is unambiguous — parse it as a float first, like _tle_int does
     # for real numbers. Garbage and non-finite values still read as 0.
     assert _gp_int("25544.0") == 25544
-    assert _gp_int("25544.9") == 25544
     assert _gp_int("25544") == 25544
     assert _gp_int(25544.0) == 25544
     assert _gp_int("1e400") == 0
@@ -344,6 +343,28 @@ def test_gp_int_accepts_decimal_string_ids() -> None:
         "OBJECT_TYPE": "PAYLOAD",
     }, "space-track")
     assert item["noradId"] == 25544
+
+
+def test_gp_int_fractional_id_is_no_data_not_a_truncated_id() -> None:
+    # Issue #140: "25544.0" is an unambiguous id, but 25544.9 is not
+    # 25544 — int() truncated it (and the float fallback did the same
+    # for the string), so a malformed record was served as the ISS
+    # instead of reading as no data and being dropped by the
+    # noradId > 0 filter, the way "ABC" already is.
+    assert _gp_int(25544.9) == 0
+    assert _gp_int("25544.9") == 0
+    assert _gp_int(-25544.9) == 0
+    assert _gp_int(25544.0) == 25544
+    item = normalize({
+        "OBJECT_NAME": "ISS (ZARYA)",
+        "OBJECT_ID": "1998-067A",
+        "NORAD_CAT_ID": 25544.9,
+        "EPOCH": "2026-08-01T00:00:00Z",
+        "MEAN_MOTION": 15.1,
+        "OBJECT_TYPE": "PAYLOAD",
+    }, "space-track")
+    assert item["noradId"] == 0
+    assert normalize_satcat(satcat_record(NORAD_CAT_ID="25544.9"))["noradId"] == 0
 
 
 def test_metadata_without_current_elements_is_not_propagable() -> None:
