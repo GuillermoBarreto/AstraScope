@@ -222,6 +222,16 @@ def _fetch_fireballs_cached(days: int, cache_window: int) -> list[Fireball]:
         # catch, so one bad column header 500ed the whole feed instead
         # of surfacing as the structured upstream error.
         raise ValueError("JPL Fireball API returned malformed data")
+    if count != len(rows):
+        # The count was never checked against the rows it came with:
+        # count 100 with no data served a quiet empty feed as a good
+        # sync, and count 1 with two rows served both. The request
+        # sends no limit or pagination, so the count is the number of
+        # rows sent — a disagreement is truncated/malformed data, like
+        # a negative count. Compared with the raw rows, not the
+        # normalized events: a row dropped locally as bad data was
+        # still sent, so it still counts here.
+        raise ValueError("JPL Fireball API returned malformed data")
     if count == 0:
         return []
     events = [
