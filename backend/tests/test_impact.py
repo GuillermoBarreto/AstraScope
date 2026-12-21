@@ -242,15 +242,55 @@ def test_fireball_negative_or_fractional_count_returns_structured_error(monkeypa
 
 
 def test_fireball_zero_count_returns_empty_without_error(monkeypatch) -> None:
+    # A real zero-count payload carries no rows: _fireball_payload(0)
+    # still has one, which is a count/rows mismatch (see below), not
+    # an empty feed.
+    payload = {**_fireball_payload(0), "data": []}
     monkeypatch.setattr(
         fireball_service,
         "urlopen",
-        lambda *args, **kwargs: _FakeJsonResponse(json.dumps(_fireball_payload(0)).encode()),
+        lambda *args, **kwargs: _FakeJsonResponse(json.dumps(payload).encode()),
     )
     fireball_service._fetch_fireballs_cached.cache_clear()
     body = TestClient(app).get("/api/impact/fireballs?days=32").json()
     assert body["fireballs"] == []
     assert body["source"] == "live-or-cache"
+    assert body["error"] is None
+
+
+def test_fireball_count_disagreeing_with_rows_is_malformed(monkeypatch) -> None:
+    # The count was validated on its own but never against the rows:
+    # count 100 with no data served a quiet empty feed as a good sync,
+    # and count 1 with two rows served both. The request sends no
+    # limit/pagination, so count has to be the number of rows sent.
+    # It is checked against the raw rows, not the normalized events:
+    # a row normalize_fireball drops locally is still a sent row.
+    row = ["2026-08-01 01:02:03", "2.5", "0.1"]
+    other_row = ["2026-08-02 01:02:03", "2.5", "0.1"]
+    for count, rows in ((100, []), (1, [row, other_row]), (0, [row])):
+        payload = {"count": count, "fields": ["date", "energy", "impact-e"], "data": rows}
+        monkeypatch.setattr(
+            fireball_service,
+            "urlopen",
+            lambda *args, **kwargs: _FakeJsonResponse(json.dumps(payload).encode()),
+        )
+        fireball_service._fetch_fireballs_cached.cache_clear()
+        body = TestClient(app).get("/api/impact/fireballs?days=34").json()
+        assert body["fireballs"] == []
+        assert body["source"] == "unavailable"
+        assert body["error"]["code"] == "UPSTREAM_UNAVAILABLE"
+    # Count matches the raw rows; one row is dropped locally as bad
+    # data, so one event is served and that is still a good sync.
+    payload = {"count": 2, "fields": ["date", "energy", "impact-e"],
+               "data": [row, ["not-a-date", "x", "y"]]}
+    monkeypatch.setattr(
+        fireball_service,
+        "urlopen",
+        lambda *args, **kwargs: _FakeJsonResponse(json.dumps(payload).encode()),
+    )
+    fireball_service._fetch_fireballs_cached.cache_clear()
+    body = TestClient(app).get("/api/impact/fireballs?days=34").json()
+    assert len(body["fireballs"]) == 1
     assert body["error"] is None
 
 

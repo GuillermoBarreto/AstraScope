@@ -463,6 +463,12 @@ def _tle_int(text: Any) -> int:
     if isinstance(text, (int, float)):
         if not math.isfinite(text):
             raise ValueError("Invalid SatNOGS TLE record")
+        if isinstance(text, float) and not text.is_integer():
+            # int(25544.9) truncates to 25544: a fractional id is not
+            # the truncated object's id, it is a malformed record
+            # (issue #142), like the string form "25544.9" already is.
+            # An integral float (25544.0) is still an id.
+            raise ValueError("Invalid SatNOGS TLE record")
         return int(text)
     if isinstance(text, str) and "_" in text:
         # int("25_544") parses via Python digit grouping, which no TLE

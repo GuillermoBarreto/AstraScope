@@ -80,6 +80,18 @@ def test_normalize_satnogs_accepts_float_norad_id() -> None:
         normalize_satnogs({**ISS, "norad_cat_id": True})
 
 
+def test_normalize_satnogs_fractional_norad_id_is_malformed() -> None:
+    # Issue #142: int(25544.9) truncates to 25544, so a fractional
+    # SatNOGS id was served as the truncated object's id (iss-zarya-25544)
+    # and passed the fetcher's noradId > 0 filter. Only an integral float
+    # is an id; a fractional one is a malformed record, the way the string
+    # form "25544.9" already is.
+    assert normalize_satnogs({**ISS, "norad_cat_id": 25544.0})["noradId"] == 25544
+    for bad_id in (25544.9, -25544.9, -0.9, "25544.9"):
+        with pytest.raises(ValueError, match="Invalid SatNOGS TLE record"):
+            normalize_satnogs({**ISS, "norad_cat_id": bad_id})
+
+
 def test_normalize_satnogs_treats_non_string_name_as_absent() -> None:
     # a dict tle0 used to become a "{...}" literal satellite name; a
     # wrong-typed value is absent, like the GP/satcat normalizers do
