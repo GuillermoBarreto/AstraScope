@@ -809,6 +809,24 @@ def _cache_timestamp_age(updated_at: str) -> timedelta | None:
     return age if age.total_seconds() >= 0 else None
 
 
+def _unique_by_norad(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """One record per NORAD id, first copy wins, order kept.
+
+    Records are keyed by noradId — the detail lookup takes the first
+    match and the summary counts every copy — so a provider sending
+    the same object twice served it twice under one id and inflated
+    every total, disk cache included. First copy wins so the list
+    agrees with the detail lookup that already picks the first.
+    """
+    seen: set[int] = set()
+    unique = []
+    for record in records:
+        if record["noradId"] not in seen:
+            seen.add(record["noradId"])
+            unique.append(record)
+    return unique
+
+
 @lru_cache(maxsize=1)
 def fetch_public_catalog(cache_window: int) -> tuple[list[dict[str, Any]], str]:
     del cache_window
@@ -842,6 +860,7 @@ def fetch_public_catalog(cache_window: int) -> tuple[list[dict[str, Any]], str]:
             continue
         if item["noradId"] > 0:
             objects.append(item)
+    objects = _unique_by_norad(objects)
     if not objects:
         raise ValueError("CelesTrak SATCAT returned no catalog records")
     updated_at = datetime.now(timezone.utc).isoformat()
@@ -893,6 +912,7 @@ def fetch_catalog(cache_window: int) -> tuple[list[dict[str, Any]], str]:
             continue
         if satellite["noradId"] > 0:
             satellites.append(satellite)
+    satellites = _unique_by_norad(satellites)
     if not satellites:
         raise ValueError("CelesTrak returned no valid orbital records")
     updated_at = datetime.now(timezone.utc).isoformat()
@@ -921,6 +941,7 @@ def fetch_satnogs_catalog(cache_window: int) -> tuple[list[dict[str, Any]], str]
         # as fetch_catalog above.
         if satellite["noradId"] > 0:
             satellites.append(satellite)
+    satellites = _unique_by_norad(satellites)
     if not satellites:
         raise ValueError("SatNOGS returned no valid orbital records")
     updated_at = datetime.now(timezone.utc).isoformat()
@@ -977,6 +998,7 @@ def fetch_spacetrack_catalog(cache_window: int) -> tuple[list[dict[str, Any]], s
             continue
         if satellite["noradId"] > 0:
             satellites.append(satellite)
+    satellites = _unique_by_norad(satellites)
     if not satellites:
         # Same rule as the CelesTrak and SatNOGS paths: an all-malformed
         # payload is not an empty catalog to cache and serve labeled

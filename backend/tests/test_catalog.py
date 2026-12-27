@@ -1656,3 +1656,105 @@ def test_satellites_operator_and_orbit_filters_strip_whitespace(monkeypatch) -> 
     assert main.list_satellites(operator=" ", orbit="  ", search=None)["total"] == 1
     # A padded value that really does not match still filters.
     assert main.list_satellites(operator=" Planet ", orbit=None, search=None)["total"] == 0
+
+
+def test_duplicate_norad_id_in_catalog_served_once(tmp_path, monkeypatch) -> None:
+    # None of the catalog fetchers deduped on noradId, even though
+    # records are keyed by it: the same object sent twice came back
+    # twice under one id (and was written to the disk cache that
+    # way), inflating every total while the detail lookup quietly
+    # took the first copy. One record per noradId, first copy wins,
+    # upstream order kept — the catalog twin of the fireball/NeoWs
+    # duplicates. All four fetchers share the pattern, so all four
+    # are checked here.
+    monkeypatch.setattr(main, "CACHE_FILE", tmp_path / "active-satellites.json")
+    monkeypatch.setattr(main, "PUBLIC_CATALOG_CACHE_FILE", tmp_path / "public-catalog.json")
+
+    class FakeResponse:
+        def __init__(self, body: bytes):
+            self._body = body
+
+        def read(self) -> bytes:
+            return self._body
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args) -> bool:
+            return False
+
+    gp_record = {
+        "OBJECT_NAME": "ISS (ZARYA)",
+        "OBJECT_ID": "1998-067A",
+        "NORAD_CAT_ID": 25544,
+        "EPOCH": "2026-08-01T00:00:00Z",
+        "MEAN_MOTION": 15.5,
+        "OBJECT_TYPE": "PAYLOAD",
+    }
+    gp_other = dict(gp_record, OBJECT_NAME="STARLINK-1007", OBJECT_ID="2019-074A", NORAD_CAT_ID=44713)
+
+    fieldnames = list(satcat_record().keys())
+    buffer = io.StringIO()
+    writer = csv.DictWriter(buffer, fieldnames=fieldnames)
+    writer.writeheader()
+    writer.writerow(satcat_record())
+    writer.writerow(satcat_record())
+    writer.writerow(satcat_record(OBJECT_NAME="OBJECT 2", NORAD_CAT_ID="2"))
+
+    bodies = {
+        main.CELESTRAK_SATCAT_URL: buffer.getvalue().encode("utf-8"),
+        main.CELESTRAK_URL: json.dumps([gp_record, dict(gp_record), gp_other]).encode(),
+        main.SATNOGS_URL: json.dumps([ISS, dict(ISS), {**ISS, "tle0": "OTHER", "norad_cat_id": 99999}]).encode(),
+    }
+    monkeypatch.setattr(
+        main, "urlopen",
+        lambda request, timeout=None, context=None: FakeResponse(bodies[request.full_url]),
+    )
+
+    main.fetch_public_catalog.cache_clear()
+    main.fetch_catalog.cache_clear()
+    main.fetch_satnogs_catalog.cache_clear()
+    try:
+        objects, _ = main.fetch_public_catalog(1)
+        assert [item["noradId"] for item in objects] == [25544, 2]
+
+        satellites, _ = main.fetch_catalog(1)
+        assert [item["noradId"] for item in satellites] == [25544, 44713]
+        # The deduped list is what lands in the disk cache, too.
+        cached = main.read_disk_cache()
+        assert [item["noradId"] for item in cached[0]] == [25544, 44713]
+
+        satellites, _ = main.fetch_satnogs_catalog(1)
+        assert [item["noradId"] for item in satellites] == [25544, 99999]
+    finally:
+        main.fetch_public_catalog.cache_clear()
+        main.fetch_catalog.cache_clear()
+        main.fetch_satnogs_catalog.cache_clear()
+
+    class ConfiguredSpaceTrack:
+        space_track_identity = "user"
+        space_track_password = "secret"
+
+        @staticmethod
+        def has_space_track_credentials() -> bool:
+            return True
+
+    class FakeOpener:
+        def open(self, request, timeout=None):
+            if request.full_url == main.SPACE_TRACK_LOGIN_URL:
+                return FakeResponse(b"")
+            return FakeResponse(json.dumps([gp_record, dict(gp_record), gp_other]).encode())
+
+    class FullJar:
+        def __bool__(self) -> bool:
+            return True
+
+    monkeypatch.setattr(main, "settings", ConfiguredSpaceTrack())
+    monkeypatch.setattr(main, "CookieJar", FullJar)
+    monkeypatch.setattr(main, "build_opener", lambda *args, **kwargs: FakeOpener())
+    main.fetch_spacetrack_catalog.cache_clear()
+    try:
+        satellites, _ = main.fetch_spacetrack_catalog(1)
+        assert [item["noradId"] for item in satellites] == [25544, 44713]
+    finally:
+        main.fetch_spacetrack_catalog.cache_clear()
