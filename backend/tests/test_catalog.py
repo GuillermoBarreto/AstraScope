@@ -1624,3 +1624,179 @@ def test_empty_disk_cache_reads_as_a_miss(tmp_path, monkeypatch) -> None:
         "updatedAt": "2026-08-05T12:00:00+00:00",
     }), encoding="utf-8")
     assert main.read_public_catalog_cache() is None
+
+
+def test_satellites_operator_and_orbit_filters_strip_whitespace(monkeypatch) -> None:
+    # operator/orbit were compared via .lower() with no strip, while
+    # search in the same function strips: a pasted " SpaceX " or
+    # " leo " matched nothing and silently emptied the feed, and so
+    # did " all " and a blank " ". Padded values read as their
+    # trimmed form, blank reads as no filter.
+    from datetime import datetime, timezone
+    fresh_stamp = datetime.now(timezone.utc).isoformat()
+    record = normalize({
+        "OBJECT_NAME": "STARLINK-1007",
+        "OBJECT_ID": "2019-074A",
+        "NORAD_CAT_ID": 44713,
+        "EPOCH": "2026-08-01T00:00:00Z",
+        "MEAN_MOTION": 15.06,
+        "OBJECT_TYPE": "PAYLOAD",
+    })
+    assert record["operator"] == "SpaceX"
+    assert record["orbit"] == "LEO"
+    monkeypatch.setattr(
+        main, "read_disk_cache",
+        lambda: ([record], fresh_stamp, "celestrak"),
+    )
+    monkeypatch.setattr(main, "last_failure_at", 0.0)
+
+    assert main.list_satellites(operator=" SpaceX ", orbit=None, search=None)["total"] == 1
+    assert main.list_satellites(operator=None, orbit=" leo ", search=None)["total"] == 1
+    assert main.list_satellites(operator=" all ", orbit=" ALL ", search=None)["total"] == 1
+    assert main.list_satellites(operator=" ", orbit="  ", search=None)["total"] == 1
+    # A padded value that really does not match still filters.
+    assert main.list_satellites(operator=" Planet ", orbit=None, search=None)["total"] == 0
+
+
+def test_duplicate_norad_id_in_catalog_served_once(tmp_path, monkeypatch) -> None:
+    # None of the catalog fetchers deduped on noradId, even though
+    # records are keyed by it: the same object sent twice came back
+    # twice under one id (and was written to the disk cache that
+    # way), inflating every total while the detail lookup quietly
+    # took the first copy. One record per noradId, first copy wins,
+    # upstream order kept — the catalog twin of the fireball/NeoWs
+    # duplicates. All four fetchers share the pattern, so all four
+    # are checked here.
+    monkeypatch.setattr(main, "CACHE_FILE", tmp_path / "active-satellites.json")
+    monkeypatch.setattr(main, "PUBLIC_CATALOG_CACHE_FILE", tmp_path / "public-catalog.json")
+
+    class FakeResponse:
+        def __init__(self, body: bytes):
+            self._body = body
+
+        def read(self) -> bytes:
+            return self._body
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args) -> bool:
+            return False
+
+    gp_record = {
+        "OBJECT_NAME": "ISS (ZARYA)",
+        "OBJECT_ID": "1998-067A",
+        "NORAD_CAT_ID": 25544,
+        "EPOCH": "2026-08-01T00:00:00Z",
+        "MEAN_MOTION": 15.5,
+        "OBJECT_TYPE": "PAYLOAD",
+    }
+    gp_other = dict(gp_record, OBJECT_NAME="STARLINK-1007", OBJECT_ID="2019-074A", NORAD_CAT_ID=44713)
+
+    fieldnames = list(satcat_record().keys())
+    buffer = io.StringIO()
+    writer = csv.DictWriter(buffer, fieldnames=fieldnames)
+    writer.writeheader()
+    writer.writerow(satcat_record())
+    writer.writerow(satcat_record())
+    writer.writerow(satcat_record(OBJECT_NAME="OBJECT 2", NORAD_CAT_ID="2"))
+
+    bodies = {
+        main.CELESTRAK_SATCAT_URL: buffer.getvalue().encode("utf-8"),
+        main.CELESTRAK_URL: json.dumps([gp_record, dict(gp_record), gp_other]).encode(),
+        main.SATNOGS_URL: json.dumps([ISS, dict(ISS), {**ISS, "tle0": "OTHER", "norad_cat_id": 99999}]).encode(),
+    }
+    monkeypatch.setattr(
+        main, "urlopen",
+        lambda request, timeout=None, context=None: FakeResponse(bodies[request.full_url]),
+    )
+
+    main.fetch_public_catalog.cache_clear()
+    main.fetch_catalog.cache_clear()
+    main.fetch_satnogs_catalog.cache_clear()
+    try:
+        objects, _ = main.fetch_public_catalog(1)
+        assert [item["noradId"] for item in objects] == [25544, 2]
+
+        satellites, _ = main.fetch_catalog(1)
+        assert [item["noradId"] for item in satellites] == [25544, 44713]
+        # The deduped list is what lands in the disk cache, too.
+        cached = main.read_disk_cache()
+        assert [item["noradId"] for item in cached[0]] == [25544, 44713]
+
+        satellites, _ = main.fetch_satnogs_catalog(1)
+        assert [item["noradId"] for item in satellites] == [25544, 99999]
+    finally:
+        main.fetch_public_catalog.cache_clear()
+        main.fetch_catalog.cache_clear()
+        main.fetch_satnogs_catalog.cache_clear()
+
+    class ConfiguredSpaceTrack:
+        space_track_identity = "user"
+        space_track_password = "secret"
+
+        @staticmethod
+        def has_space_track_credentials() -> bool:
+            return True
+
+    class FakeOpener:
+        def open(self, request, timeout=None):
+            if request.full_url == main.SPACE_TRACK_LOGIN_URL:
+                return FakeResponse(b"")
+            return FakeResponse(json.dumps([gp_record, dict(gp_record), gp_other]).encode())
+
+    class FullJar:
+        def __bool__(self) -> bool:
+            return True
+
+    monkeypatch.setattr(main, "settings", ConfiguredSpaceTrack())
+    monkeypatch.setattr(main, "CookieJar", FullJar)
+    monkeypatch.setattr(main, "build_opener", lambda *args, **kwargs: FakeOpener())
+    main.fetch_spacetrack_catalog.cache_clear()
+    try:
+        satellites, _ = main.fetch_spacetrack_catalog(1)
+        assert [item["noradId"] for item in satellites] == [25544, 44713]
+    finally:
+        main.fetch_spacetrack_catalog.cache_clear()
+
+
+def test_normalize_satcat_pads_non_padded_dates_to_iso() -> None:
+    # strptime accepts a non-padded "1998-11-2", and _satcat_date
+    # returned the raw text, so launchDate/decayDate were served
+    # non-ISO while the datetime form of the same date was
+    # normalized to YYYY-MM-DD. The NEO approach date is already
+    # normalized for the feed sort; serve the parsed date here too.
+    item = normalize_satcat(satcat_record(LAUNCH_DATE="1998-11-2", DECAY_DATE="2020-1-1"))
+    assert item["launchDate"] == "1998-11-02"
+    assert item["decayDate"] == "2020-01-01"
+    assert item["operationalStatus"] == "DECAYED"
+    # A canonical date is served unchanged.
+    item = normalize_satcat(satcat_record())
+    assert item["launchDate"] == "1998-11-20"
+
+
+def test_zero_age_disk_cache_is_fresh_not_a_miss(monkeypatch) -> None:
+    # The freshness check read `if cached and cache_age and ...`,
+    # and timedelta(0) is falsy: a cache stamped exactly now — the
+    # freshest it can be — fell through to a primary re-sync
+    # instead of being served. public_catalog already checks
+    # `age is not None`; the orbital path now does the same.
+    from datetime import timedelta
+    stamp = "2026-08-01T00:00:00+00:00"
+    record = {"noradId": 25544, "name": "ISS (ZARYA)", "operator": "NASA", "orbit": "LEO", "objectType": "PAYLOAD"}
+    monkeypatch.setattr(main, "read_disk_cache", lambda: ([record], stamp, "celestrak"))
+    monkeypatch.setattr(main, "_cache_timestamp_age", lambda updated_at: timedelta(0))
+    monkeypatch.setattr(main, "last_failure_at", 0.0)
+    primary_calls = []
+
+    def fake_primary(cache_window):
+        primary_calls.append(cache_window)
+        return ([dict(record, noradId=99999)], stamp, "celestrak")
+
+    monkeypatch.setattr(main, "fetch_primary_catalog", fake_primary)
+
+    response = main.list_satellites(operator=None, orbit=None, search=None)
+
+    assert response["source"] == "cache"
+    assert [item["noradId"] for item in response["satellites"]] == [25544]
+    assert primary_calls == []

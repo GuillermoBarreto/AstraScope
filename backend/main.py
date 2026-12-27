@@ -375,11 +375,12 @@ def _satcat_date(value: Any) -> str | None:
     if not text:
         return None
     try:
-        datetime.strptime(text, "%Y-%m-%d")
+        # Serve the parsed date, not the raw text: strptime accepts
+        # a non-padded "1998-11-2", which used to be served as-is
+        # while the datetime form below was normalized to ISO.
+        return datetime.strptime(text, "%Y-%m-%d").date().isoformat()
     except ValueError:
         pass
-    else:
-        return text
     # A full ISO datetime carries an unambiguous date part: take it, the
     # way the NEO approach-date fix does for the same shape. A string
     # that is not a date or a datetime at all still reads as no date.
@@ -809,6 +810,24 @@ def _cache_timestamp_age(updated_at: str) -> timedelta | None:
     return age if age.total_seconds() >= 0 else None
 
 
+def _unique_by_norad(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """One record per NORAD id, first copy wins, order kept.
+
+    Records are keyed by noradId — the detail lookup takes the first
+    match and the summary counts every copy — so a provider sending
+    the same object twice served it twice under one id and inflated
+    every total, disk cache included. First copy wins so the list
+    agrees with the detail lookup that already picks the first.
+    """
+    seen: set[int] = set()
+    unique = []
+    for record in records:
+        if record["noradId"] not in seen:
+            seen.add(record["noradId"])
+            unique.append(record)
+    return unique
+
+
 @lru_cache(maxsize=1)
 def fetch_public_catalog(cache_window: int) -> tuple[list[dict[str, Any]], str]:
     del cache_window
@@ -842,6 +861,7 @@ def fetch_public_catalog(cache_window: int) -> tuple[list[dict[str, Any]], str]:
             continue
         if item["noradId"] > 0:
             objects.append(item)
+    objects = _unique_by_norad(objects)
     if not objects:
         raise ValueError("CelesTrak SATCAT returned no catalog records")
     updated_at = datetime.now(timezone.utc).isoformat()
@@ -893,6 +913,7 @@ def fetch_catalog(cache_window: int) -> tuple[list[dict[str, Any]], str]:
             continue
         if satellite["noradId"] > 0:
             satellites.append(satellite)
+    satellites = _unique_by_norad(satellites)
     if not satellites:
         raise ValueError("CelesTrak returned no valid orbital records")
     updated_at = datetime.now(timezone.utc).isoformat()
@@ -921,6 +942,7 @@ def fetch_satnogs_catalog(cache_window: int) -> tuple[list[dict[str, Any]], str]
         # as fetch_catalog above.
         if satellite["noradId"] > 0:
             satellites.append(satellite)
+    satellites = _unique_by_norad(satellites)
     if not satellites:
         raise ValueError("SatNOGS returned no valid orbital records")
     updated_at = datetime.now(timezone.utc).isoformat()
@@ -977,6 +999,7 @@ def fetch_spacetrack_catalog(cache_window: int) -> tuple[list[dict[str, Any]], s
             continue
         if satellite["noradId"] > 0:
             satellites.append(satellite)
+    satellites = _unique_by_norad(satellites)
     if not satellites:
         # Same rule as the CelesTrak and SatNOGS paths: an all-malformed
         # payload is not an empty catalog to cache and serve labeled
@@ -1033,7 +1056,11 @@ def _list_satellites_impl(
             cache_age = _cache_timestamp_age(cached[1])
         else:
             cache_age = None
-        if cached and cache_age and cache_age.total_seconds() < CACHE_SECONDS and cached[2] in {"celestrak", "spacetrack", "satnogs"}:
+        # `cache_age is not None`, not truthiness: timedelta(0) is
+        # falsy, so a cache stamped exactly now used to read as no
+        # cache and trigger a re-sync (public_catalog checks it
+        # this way already).
+        if cached and cache_age is not None and cache_age.total_seconds() < CACHE_SECONDS and cached[2] in {"celestrak", "spacetrack", "satnogs"}:
             # A cache written by the SatNOGS fallback is fresh provider data,
             # not stale: its age is still bounded by CACHE_SECONDS, and the
             # "satnogs" upstream label already tells clients where it came from.
@@ -1093,10 +1120,16 @@ def _list_satellites_impl(
                 upstream = None
                 error = "Orbital catalog providers and fallback are temporarily unavailable"
 
-    if operator and operator.lower() != "all":
-        satellites = [item for item in satellites if (item.get("operator") or "").lower() == operator.lower()]
-    if orbit and orbit.lower() != "all":
-        satellites = [item for item in satellites if (item.get("orbit") or "").lower() == orbit.lower()]
+    # Strip like the search filter below does: a pasted " SpaceX "
+    # matched nothing here while search=" iss " matched, and a blank
+    # or padded " all " emptied the feed instead of reading as no
+    # filter. Blank after stripping is no filter, same as absent.
+    operator_filter = (operator or "").strip().lower()
+    if operator_filter and operator_filter != "all":
+        satellites = [item for item in satellites if (item.get("operator") or "").lower() == operator_filter]
+    orbit_filter = (orbit or "").strip().lower()
+    if orbit_filter and orbit_filter != "all":
+        satellites = [item for item in satellites if (item.get("orbit") or "").lower() == orbit_filter]
     if search:
         # Strip surrounding whitespace like filter_catalog_objects does:
         # a pasted " iss " found nothing here while /catalog/search
