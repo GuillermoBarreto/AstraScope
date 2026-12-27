@@ -326,6 +326,53 @@ def test_fireball_underscore_string_count_is_malformed(monkeypatch) -> None:
     assert body["error"] is None
 
 
+def test_fireball_fields_header_must_carry_required_columns(monkeypatch) -> None:
+    # "fields" was only checked to be a list of strings. An empty
+    # header, or one missing a column normalize_fireball requires
+    # (date/energy/impact-e), dropped every row and served an empty
+    # feed as a good sync; a duplicated column silently let the
+    # last copy win in the row dict. All three are malformed data,
+    # like a bad count already is — including at count 0, the way
+    # the other shape checks run before the empty-feed shortcut.
+    bad_payloads = (
+        {"count": 1, "fields": [], "data": [[]]},
+        {"count": 0, "fields": [], "data": []},
+        {"count": 1, "fields": ["energy", "impact-e"], "data": [["2.5", "0.1"]]},
+        {"count": 1, "fields": ["date", "impact-e"],
+         "data": [["2026-08-01 01:02:03", "0.1"]]},
+        {"count": 1, "fields": ["date", "energy"],
+         "data": [["2026-08-01 01:02:03", "2.5"]]},
+        {"count": 1, "fields": ["date", "date", "energy", "impact-e"],
+         "data": [["garbage", "2026-08-01 01:02:03", "2.5", "0.1"]]},
+        {"count": 1, "fields": ["date", "energy", "energy", "impact-e"],
+         "data": [["2026-08-01 01:02:03", "999", "2.5", "0.1"]]},
+    )
+    for payload in bad_payloads:
+        monkeypatch.setattr(
+            fireball_service,
+            "urlopen",
+            lambda *args, _payload=payload, **kwargs: _FakeJsonResponse(json.dumps(_payload).encode()),
+        )
+        fireball_service._fetch_fireballs_cached.cache_clear()
+        body = TestClient(app).get("/api/impact/fireballs?days=36").json()
+        assert body["fireballs"] == []
+        assert body["source"] == "unavailable"
+        assert body["error"]["code"] == "UPSTREAM_UNAVAILABLE"
+    # Extra columns and a different column order are still fine:
+    # only the required columns have to be there, exactly once.
+    payload = {"count": 1, "fields": ["energy", "date", "impact-e", "lat"],
+               "data": [["2.5", "2026-08-01 01:02:03", "0.1", "10"]]}
+    monkeypatch.setattr(
+        fireball_service,
+        "urlopen",
+        lambda *args, **kwargs: _FakeJsonResponse(json.dumps(payload).encode()),
+    )
+    fireball_service._fetch_fireballs_cached.cache_clear()
+    body = TestClient(app).get("/api/impact/fireballs?days=36").json()
+    assert len(body["fireballs"]) == 1
+    assert body["error"] is None
+
+
 def test_fireball_days_clamped_before_cache_key(monkeypatch) -> None:
     # days=0 and days=1 request the same upstream range, so they must share a
     # single lru_cache entry instead of issuing duplicate upstream calls.

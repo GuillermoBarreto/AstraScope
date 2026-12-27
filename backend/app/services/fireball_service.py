@@ -228,6 +228,17 @@ def _fetch_fireballs_cached(days: int, cache_window: int) -> list[Fireball]:
         # catch, so one bad column header 500ed the whole feed instead
         # of surfacing as the structured upstream error.
         raise ValueError("JPL Fireball API returned malformed data")
+    if len(set(fields)) != len(fields) or not {"date", "energy", "impact-e"} <= set(fields):
+        # The header was only checked to be a list of strings. An
+        # empty header, or one missing a column normalize_fireball
+        # requires (date/energy/impact-e), dropped every row and
+        # served an empty feed as a good sync; a duplicated column
+        # silently let the last copy win in the row dict. The
+        # required columns have to be there exactly once — extra
+        # columns and any order are fine. Checked before the
+        # count==0 shortcut below, like the shape checks above: a
+        # zero-count payload with a bad header is still malformed.
+        raise ValueError("JPL Fireball API returned malformed data")
     if count != len(rows):
         # The count was never checked against the rows it came with:
         # count 100 with no data served a quiet empty feed as a good
