@@ -1292,6 +1292,32 @@ def test_gp_normalization_unparseable_epoch_reads_as_absent() -> None:
         assert item["orbitalDataUpdatedAt"] == epoch
 
 
+def test_gp_epoch_bare_date_reads_as_absent() -> None:
+    # A bare date parses as midnight, but an epoch carries a time of
+    # day: "2026-08-01" (even with a Z) was served unchanged in
+    # epoch/orbitalDataUpdatedAt, claiming a midnight epoch the
+    # provider never sent. The fireball and NEO parsers already
+    # reject date-only stamps as malformed; the GP epoch reads as
+    # absent the same way, and a stamp with a time is untouched.
+    for bare in ("2026-08-01", "2026-08-01Z", "2026-08-01z", "20260801"):
+        item = normalize({
+            "OBJECT_NAME": "ISS (ZARYA)",
+            "NORAD_CAT_ID": 25544,
+            "EPOCH": bare,
+            "MEAN_MOTION": 15.5,
+        })
+        assert item["epoch"] == ""
+        assert item["orbitalDataUpdatedAt"] == ""
+    for epoch in ("2026-08-01T00:00:00Z", "2026-08-01 00:00:00"):
+        item = normalize({
+            "OBJECT_NAME": "ISS (ZARYA)",
+            "NORAD_CAT_ID": 25544,
+            "EPOCH": epoch,
+            "MEAN_MOTION": 15.5,
+        })
+        assert item["epoch"] == epoch
+
+
 def test_normalize_rejects_non_finite_and_garbage_floats() -> None:    # Issue #73: normalize() called float() directly, so "inf"/"nan"
     # sailed into the catalog (breaking JSON output and numeric filters)
     # and a garbage string raised ValueError and dropped the record.

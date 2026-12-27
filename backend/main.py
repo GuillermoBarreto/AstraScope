@@ -255,6 +255,13 @@ def _gp_epoch(value: Any) -> str:
     text = (optional_str(value) or "").strip()
     if not text:
         return ""
+    # A bare date ("2026-08-01", even with a Z) parses as midnight,
+    # but an epoch carries a time of day — serving it unchanged
+    # claims a midnight epoch the provider never sent. The fireball
+    # and NEO parsers already reject date-only stamps; an epoch with
+    # no time component is absent the same way.
+    if not re.search(r"[Tt ]\d", text):
+        return ""
     # fromisoformat only learned the Z designator in 3.11; spell it as
     # an offset for the check, the way the fireball/NEO parsers do.
     candidate = text[:-1] + "+00:00" if text[-1] in "Zz" else text
