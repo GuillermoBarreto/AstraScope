@@ -1800,3 +1800,23 @@ def test_zero_age_disk_cache_is_fresh_not_a_miss(monkeypatch) -> None:
     assert response["source"] == "cache"
     assert [item["noradId"] for item in response["satellites"]] == [25544]
     assert primary_calls == []
+
+
+def test_normalize_satcat_decay_before_launch_reads_as_no_dates() -> None:
+    # Launch and decay were validated one at a time, never against
+    # each other: a decay a year before the launch served both dates
+    # and marked the record DECAYED. The pair contradicts itself, so
+    # neither date can be trusted and both read as no data — the same
+    # call as an apogee below the perigee. Status then comes from
+    # the ops code alone. A same-day decay is still a real pair.
+    item = normalize_satcat(satcat_record(
+        LAUNCH_DATE="2020-01-01", DECAY_DATE="2019-01-01"))
+    assert item["launchDate"] is None
+    assert item["decayDate"] is None
+    assert item["operationalStatus"] == "ACTIVE"
+    assert item["isActive"] is True
+    item = normalize_satcat(satcat_record(
+        LAUNCH_DATE="2020-01-01", DECAY_DATE="2020-01-01"))
+    assert item["launchDate"] == "2020-01-01"
+    assert item["decayDate"] == "2020-01-01"
+    assert item["operationalStatus"] == "DECAYED"

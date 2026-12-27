@@ -400,7 +400,19 @@ def normalize_satcat(entry: dict[str, Any]) -> dict[str, Any]:
     # whitespace-only name became "" and was served as a blank catalog
     # entry instead of "Unknown object".
     name = (optional_str(entry.get("OBJECT_NAME")) or "").strip() or "Unknown object"
+    launch_date = _satcat_date(entry.get("LAUNCH_DATE"))
     decay_date = _satcat_date(entry.get("DECAY_DATE"))
+    # A decay before the launch contradicts itself: neither date can
+    # be trusted, so both read as no data, like an apogee below the
+    # perigee below. Keeping only the decay would still mark the
+    # record DECAYED on a date that cannot be right; keeping only
+    # the launch would guess which side upstream mistyped. Status
+    # then comes from the ops code alone. Same-day is a real pair
+    # (launched and decayed on one date), so only a strict
+    # before counts. ISO dates compare correctly as strings.
+    if launch_date is not None and decay_date is not None and decay_date < launch_date:
+        launch_date = None
+        decay_date = None
     status = operational_status(entry.get("OPS_STATUS_CODE"), decay_date)
     # Period, apogee, perigee, and radar cross-section are magnitudes: a
     # negative one from upstream is bad data, not a measurement, so it
@@ -440,7 +452,7 @@ def normalize_satcat(entry: dict[str, Any]) -> dict[str, Any]:
         "isActive": status == "ACTIVE",
         "countryCode": (optional_str(entry.get("OWNER")) or "").strip() or None,
         "owner": (optional_str(entry.get("OWNER")) or "").strip() or None,
-        "launchDate": _satcat_date(entry.get("LAUNCH_DATE")),
+        "launchDate": launch_date,
         "launchSite": (optional_str(entry.get("LAUNCH_SITE")) or "").strip() or None,
         "decayDate": decay_date,
         "orbitalPeriodMinutes": period,
