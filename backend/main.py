@@ -255,6 +255,13 @@ def _gp_epoch(value: Any) -> str:
     text = (optional_str(value) or "").strip()
     if not text:
         return ""
+    # A bare date ("2026-08-01", even with a Z) parses as midnight,
+    # but an epoch carries a time of day — serving it unchanged
+    # claims a midnight epoch the provider never sent. The fireball
+    # and NEO parsers already reject date-only stamps; an epoch with
+    # no time component is absent the same way.
+    if not re.search(r"[Tt ]\d", text):
+        return ""
     # fromisoformat only learned the Z designator in 3.11; spell it as
     # an offset for the check, the way the fireball/NEO parsers do.
     candidate = text[:-1] + "+00:00" if text[-1] in "Zz" else text
@@ -523,7 +530,11 @@ def _tle_scientific(text: str) -> float:
         # (issue #131), so it is a malformed record.
         raise ValueError("Invalid SatNOGS TLE record")
     sign = -1.0 if field.startswith("-") else 1.0
-    digits = field.lstrip("+-")
+    # Strip one sign, not every leading sign: lstrip("+-") read a
+    # double-signed slot ("+-1218-3", "--1218-3") as a clean drag
+    # term. A TLE field carries at most one sign, so a second one
+    # lands in the mantissa below and fails to parse there.
+    digits = field[1:] if field[:1] in ("+", "-") else field
     # The format is a mantissa plus a two-digit exponent, so a field
     # shorter than three characters cannot hold both: "12" used to
     # parse as 0.0 (float("0.") is 0.0) and silently report no drag

@@ -92,6 +92,22 @@ def test_normalize_satnogs_fractional_norad_id_is_malformed() -> None:
             normalize_satnogs({**ISS, "norad_cat_id": bad_id})
 
 
+def test_normalize_satnogs_double_signed_drag_field_is_malformed() -> None:
+    # The implied-decimal parser stripped every leading sign with
+    # lstrip("+-"), so a BSTAR slot of "+-1218-3" (or "--1218-3")
+    # parsed as a clean drag term instead of a malformed record.
+    # A TLE field carries at most one sign, the way the underscore
+    # spelling already reads as malformed (#131 family).
+    for slot in ("+-1218-3", "--1218-3", "++1218-3", "-+1218-3"):
+        line1 = ISS["tle1"][:53] + slot + ISS["tle1"][61:]
+        with pytest.raises(ValueError, match="Invalid SatNOGS TLE record"):
+            normalize_satnogs({**ISS, "tle1": line1})
+    # A single sign, or none, still parses.
+    assert normalize_satnogs(ISS)["bstar"] > 0
+    line1 = ISS["tle1"][:53] + "-12183-3" + ISS["tle1"][61:]
+    assert normalize_satnogs({**ISS, "tle1": line1})["bstar"] < 0
+
+
 def test_normalize_satnogs_treats_non_string_name_as_absent() -> None:
     # a dict tle0 used to become a "{...}" literal satellite name; a
     # wrong-typed value is absent, like the GP/satcat normalizers do
@@ -1290,6 +1306,32 @@ def test_gp_normalization_unparseable_epoch_reads_as_absent() -> None:
         })
         assert item["epoch"] == epoch
         assert item["orbitalDataUpdatedAt"] == epoch
+
+
+def test_gp_epoch_bare_date_reads_as_absent() -> None:
+    # A bare date parses as midnight, but an epoch carries a time of
+    # day: "2026-08-01" (even with a Z) was served unchanged in
+    # epoch/orbitalDataUpdatedAt, claiming a midnight epoch the
+    # provider never sent. The fireball and NEO parsers already
+    # reject date-only stamps as malformed; the GP epoch reads as
+    # absent the same way, and a stamp with a time is untouched.
+    for bare in ("2026-08-01", "2026-08-01Z", "2026-08-01z", "20260801"):
+        item = normalize({
+            "OBJECT_NAME": "ISS (ZARYA)",
+            "NORAD_CAT_ID": 25544,
+            "EPOCH": bare,
+            "MEAN_MOTION": 15.5,
+        })
+        assert item["epoch"] == ""
+        assert item["orbitalDataUpdatedAt"] == ""
+    for epoch in ("2026-08-01T00:00:00Z", "2026-08-01 00:00:00"):
+        item = normalize({
+            "OBJECT_NAME": "ISS (ZARYA)",
+            "NORAD_CAT_ID": 25544,
+            "EPOCH": epoch,
+            "MEAN_MOTION": 15.5,
+        })
+        assert item["epoch"] == epoch
 
 
 def test_normalize_rejects_non_finite_and_garbage_floats() -> None:    # Issue #73: normalize() called float() directly, so "inf"/"nan"
