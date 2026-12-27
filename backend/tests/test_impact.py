@@ -101,6 +101,19 @@ def test_impact_parameter_validation() -> None:
     assert TestClient(app).get("/impact/fireballs?days=366").status_code == 422
 
 
+def test_fireball_min_energy_must_be_finite(monkeypatch) -> None:
+    # min_energy had a floor but no ceiling, so inf (and 1e400, which
+    # parses to inf) was accepted, filtered out every event, and
+    # answered 200 with an empty feed. The diameter filter already
+    # 422s on non-finite input via its cap; this one should too,
+    # without capping a large-but-finite threshold.
+    monkeypatch.setattr(impact_api, "fetch_fireballs", lambda *_args: [])
+    client = TestClient(app)
+    for value in ("inf", "-inf", "nan", "1e400"):
+        assert client.get(f"/impact/fireballs?min_energy={value}").status_code == 422
+    assert client.get("/impact/fireballs?min_energy=1e308").status_code == 200
+
+
 def test_fireball_normalization_rejects_incomplete_rows() -> None:
     fields = ["date", "lat", "lat-dir", "lon", "lon-dir", "alt", "energy", "impact-e", "vx", "vy", "vz"]
     # missing energy -> rejected
