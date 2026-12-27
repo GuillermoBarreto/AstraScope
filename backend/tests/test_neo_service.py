@@ -632,3 +632,72 @@ def test_normalize_neo_same_day_approaches_order_by_utc_not_wall_clock() -> None
     assert item is not None
     assert item.closeApproachDateTime == "2026-08-08T01:00:00+05:00"
     assert item.relativeVelocityKmS == 20
+
+
+def test_fetch_neos_element_count_must_match_objects_sent(monkeypatch) -> None:
+    # Issue #144: element_count was never read, so count 100 with no
+    # objects served a quiet empty feed as a good sync, and count 0 (or
+    # "many") with an object served it anyway. It is checked against
+    # the raw entries across the date buckets, not the normalized
+    # objects: an entry dropped locally was still sent. A bucket that
+    # is not a list is malformed too — it used to be skipped silently,
+    # so one object in a dict bucket read as an empty feed, and there
+    # is no raw count to check such a bucket against.
+    import backend.app.core.config as config_module
+    import json
+
+    class FakeSettings:
+        nasa_api_key = "test-key"
+
+    class FakeResponse:
+        def __init__(self, data):
+            self._data = data
+
+        def read(self):
+            return self._data
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    entry = _payload()
+    bad_payloads = [
+        {"element_count": 100, "near_earth_objects": {}},
+        {"element_count": 0, "near_earth_objects": {"2026-08-08": [entry]}},
+        {"element_count": "many", "near_earth_objects": {"2026-08-08": [entry]}},
+        {"element_count": True, "near_earth_objects": {"2026-08-08": [entry]}},
+        {"element_count": 1.9, "near_earth_objects": {"2026-08-08": [entry]}},
+        {"element_count": -1, "near_earth_objects": {}},
+        {"element_count": 1, "near_earth_objects": {"2026-08-08": entry}},
+        {"near_earth_objects": {"2026-08-08": entry}},
+    ]
+    monkeypatch.setattr(config_module, "settings", FakeSettings())
+    for payload in bad_payloads:
+        monkeypatch.setattr(
+            neo_service,
+            "urlopen",
+            lambda *args, **kwargs: FakeResponse(json.dumps(payload).encode()),
+        )
+        neo_service._fetch_neos_cached.cache_clear()
+        try:
+            with pytest.raises(ValueError, match="malformed data"):
+                neo_service._fetch_neos_cached(7, neo_service._key_fingerprint("test-key"), 1)
+        finally:
+            neo_service._fetch_neos_cached.cache_clear()
+    # Count matches the raw entries; one is dropped locally as bad
+    # data, so one object is served and that is still a good sync.
+    payload = {"element_count": 2,
+               "near_earth_objects": {"2026-08-08": [entry, {"id": "bad"}]}}
+    monkeypatch.setattr(
+        neo_service,
+        "urlopen",
+        lambda *args, **kwargs: FakeResponse(json.dumps(payload).encode()),
+    )
+    neo_service._fetch_neos_cached.cache_clear()
+    try:
+        items = neo_service._fetch_neos_cached(7, neo_service._key_fingerprint("test-key"), 1)
+    finally:
+        neo_service._fetch_neos_cached.cache_clear()
+    assert [item.id for item in items] == ["3542519"]

@@ -253,10 +253,38 @@ def _fetch_neos_cached(days: int, key_fingerprint: str, cache_window: int) -> li
     days_payload = payload.get("near_earth_objects")
     if not isinstance(days_payload, dict):
         raise ValueError("NASA NeoWs returned malformed data")
+    # element_count was never read: count 100 with no objects served a
+    # quiet empty feed as a good sync, and count 0 with an object
+    # served it anyway (issue #144). The request sends no limit or
+    # pagination, so a present count is the number of raw entries
+    # across the date buckets — raw, not normalized, since an entry
+    # dropped locally as bad data was still sent. A count that is a
+    # bool, negative, fractional, or non-numeric (underscores included:
+    # int("1_0") is 10) is malformed the same way. A missing count is
+    # left unchecked rather than read as zero: the objects themselves
+    # are still validated entry by entry below.
+    if "element_count" in payload:
+        raw_count = payload["element_count"]
+        if isinstance(raw_count, bool) or (isinstance(raw_count, str) and "_" in raw_count):
+            raise ValueError("NASA NeoWs returned malformed data")
+        if isinstance(raw_count, float) and not raw_count.is_integer():
+            raise ValueError("NASA NeoWs returned malformed data")
+        try:
+            element_count = int(raw_count)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError("NASA NeoWs returned malformed data") from exc
+        if element_count < 0 or not all(isinstance(entries, list) for entries in days_payload.values()):
+            raise ValueError("NASA NeoWs returned malformed data")
+        if element_count != sum(len(entries) for entries in days_payload.values()):
+            raise ValueError("NASA NeoWs returned malformed data")
     objects: list[NearEarthObject] = []
     for entries in days_payload.values():
         if not isinstance(entries, list):
-            continue
+            # A bucket that is not a list used to be skipped silently,
+            # so {"2026-08-08": {...one object...}} read as an empty
+            # feed. That is malformed data whether or not a count came
+            # with it — there is no raw entry count to check it against.
+            raise ValueError("NASA NeoWs returned malformed data")
         for entry in entries:
             if isinstance(entry, dict) and (normalized := normalize_neo(entry)) is not None:
                 objects.append(normalized)
