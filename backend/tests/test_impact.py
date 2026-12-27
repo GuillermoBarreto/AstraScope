@@ -101,6 +101,19 @@ def test_impact_parameter_validation() -> None:
     assert TestClient(app).get("/impact/fireballs?days=366").status_code == 422
 
 
+def test_fireball_min_energy_must_be_finite(monkeypatch) -> None:
+    # min_energy had a floor but no ceiling, so inf (and 1e400, which
+    # parses to inf) was accepted, filtered out every event, and
+    # answered 200 with an empty feed. The diameter filter already
+    # 422s on non-finite input via its cap; this one should too,
+    # without capping a large-but-finite threshold.
+    monkeypatch.setattr(impact_api, "fetch_fireballs", lambda *_args: [])
+    client = TestClient(app)
+    for value in ("inf", "-inf", "nan", "1e400"):
+        assert client.get(f"/impact/fireballs?min_energy={value}").status_code == 422
+    assert client.get("/impact/fireballs?min_energy=1e308").status_code == 200
+
+
 def test_fireball_normalization_rejects_incomplete_rows() -> None:
     fields = ["date", "lat", "lat-dir", "lon", "lon-dir", "alt", "energy", "impact-e", "vx", "vy", "vz"]
     # missing energy -> rejected
@@ -371,6 +384,27 @@ def test_fireball_fields_header_must_carry_required_columns(monkeypatch) -> None
     body = TestClient(app).get("/api/impact/fireballs?days=36").json()
     assert len(body["fireballs"]) == 1
     assert body["error"] is None
+
+
+def test_fireball_duplicate_row_served_once(monkeypatch) -> None:
+    # The id is built as a dedup key, but nothing deduped on it: the
+    # same row sent twice came back as two events under one id,
+    # inflating the feed total. First copy wins; a distinct row
+    # alongside still serves.
+    row = ["2026-08-01 01:02:03", "2.5", "0.1"]
+    payload = {"count": 3, "fields": ["date", "energy", "impact-e"],
+               "data": [row, list(row), ["2026-08-02 01:02:03", "3.5", "0.2"]]}
+    monkeypatch.setattr(
+        fireball_service,
+        "urlopen",
+        lambda *args, **kwargs: _FakeJsonResponse(json.dumps(payload).encode()),
+    )
+    fireball_service._fetch_fireballs_cached.cache_clear()
+    body = TestClient(app).get("/api/impact/fireballs?days=37").json()
+    assert body["error"] is None
+    assert [event["id"] for event in body["fireballs"]] == [
+        "2026-08-01T01-02-03", "2026-08-02T01-02-03"]
+    assert body["total"] == 2
 
 
 def test_fireball_days_clamped_before_cache_key(monkeypatch) -> None:

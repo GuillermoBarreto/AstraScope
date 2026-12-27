@@ -257,4 +257,13 @@ def _fetch_fireballs_cached(days: int, cache_window: int) -> list[Fireball]:
         if isinstance(row, list) and len(row) == len(fields)
         and (event := normalize_fireball(fields, row)) is not None
     ]
-    return events
+    # The id is a dedup key, so dedup on it: the same row sent twice
+    # used to come back as two events under one id. First copy wins,
+    # upstream order (newest first) is kept.
+    seen: set[str] = set()
+    unique = []
+    for event in events:
+        if event.id not in seen:
+            seen.add(event.id)
+            unique.append(event)
+    return unique

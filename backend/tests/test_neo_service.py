@@ -701,3 +701,52 @@ def test_fetch_neos_element_count_must_match_objects_sent(monkeypatch) -> None:
     finally:
         neo_service._fetch_neos_cached.cache_clear()
     assert [item.id for item in items] == ["3542519"]
+
+
+def test_fetch_neos_same_object_in_two_buckets_served_once(monkeypatch) -> None:
+    # The same object listed under two date buckets came back twice
+    # under one id. Dedup on the id, keeping the earliest approach:
+    # the later bucket is listed first here on purpose, so plain
+    # first-seen would keep the wrong (later) pass.
+    import backend.app.core.config as config_module
+    import copy
+    import json
+
+    class FakeSettings:
+        nasa_api_key = "test-key"
+
+    class FakeResponse:
+        def __init__(self, data):
+            self._data = data
+
+        def read(self):
+            return self._data
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    later = _payload()
+    later["close_approach_data"][0]["close_approach_date"] = "2026-08-09"
+    later["close_approach_data"][0]["close_approach_date_full"] = "2026-Aug-09 12:00"
+    earlier = _payload()
+    other = _payload(id="999", name="(2099 XX)")
+    payload = {"element_count": 3, "near_earth_objects": {
+        "2026-08-09": [copy.deepcopy(later)],
+        "2026-08-08": [earlier, other],
+    }}
+    monkeypatch.setattr(config_module, "settings", FakeSettings())
+    monkeypatch.setattr(
+        neo_service,
+        "urlopen",
+        lambda *args, **kwargs: FakeResponse(json.dumps(payload).encode()),
+    )
+    neo_service._fetch_neos_cached.cache_clear()
+    try:
+        items = neo_service._fetch_neos_cached(7, neo_service._key_fingerprint("test-key"), 1)
+    finally:
+        neo_service._fetch_neos_cached.cache_clear()
+    assert [item.id for item in items] == ["3542519", "999"]
+    assert items[0].closeApproachDate == "2026-08-08"
