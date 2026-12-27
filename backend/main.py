@@ -1093,10 +1093,16 @@ def _list_satellites_impl(
                 upstream = None
                 error = "Orbital catalog providers and fallback are temporarily unavailable"
 
-    if operator and operator.lower() != "all":
-        satellites = [item for item in satellites if (item.get("operator") or "").lower() == operator.lower()]
-    if orbit and orbit.lower() != "all":
-        satellites = [item for item in satellites if (item.get("orbit") or "").lower() == orbit.lower()]
+    # Strip like the search filter below does: a pasted " SpaceX "
+    # matched nothing here while search=" iss " matched, and a blank
+    # or padded " all " emptied the feed instead of reading as no
+    # filter. Blank after stripping is no filter, same as absent.
+    operator_filter = (operator or "").strip().lower()
+    if operator_filter and operator_filter != "all":
+        satellites = [item for item in satellites if (item.get("operator") or "").lower() == operator_filter]
+    orbit_filter = (orbit or "").strip().lower()
+    if orbit_filter and orbit_filter != "all":
+        satellites = [item for item in satellites if (item.get("orbit") or "").lower() == orbit_filter]
     if search:
         # Strip surrounding whitespace like filter_catalog_objects does:
         # a pasted " iss " found nothing here while /catalog/search

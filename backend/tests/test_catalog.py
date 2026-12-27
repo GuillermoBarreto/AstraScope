@@ -1624,3 +1624,35 @@ def test_empty_disk_cache_reads_as_a_miss(tmp_path, monkeypatch) -> None:
         "updatedAt": "2026-08-05T12:00:00+00:00",
     }), encoding="utf-8")
     assert main.read_public_catalog_cache() is None
+
+
+def test_satellites_operator_and_orbit_filters_strip_whitespace(monkeypatch) -> None:
+    # operator/orbit were compared via .lower() with no strip, while
+    # search in the same function strips: a pasted " SpaceX " or
+    # " leo " matched nothing and silently emptied the feed, and so
+    # did " all " and a blank " ". Padded values read as their
+    # trimmed form, blank reads as no filter.
+    from datetime import datetime, timezone
+    fresh_stamp = datetime.now(timezone.utc).isoformat()
+    record = normalize({
+        "OBJECT_NAME": "STARLINK-1007",
+        "OBJECT_ID": "2019-074A",
+        "NORAD_CAT_ID": 44713,
+        "EPOCH": "2026-08-01T00:00:00Z",
+        "MEAN_MOTION": 15.06,
+        "OBJECT_TYPE": "PAYLOAD",
+    })
+    assert record["operator"] == "SpaceX"
+    assert record["orbit"] == "LEO"
+    monkeypatch.setattr(
+        main, "read_disk_cache",
+        lambda: ([record], fresh_stamp, "celestrak"),
+    )
+    monkeypatch.setattr(main, "last_failure_at", 0.0)
+
+    assert main.list_satellites(operator=" SpaceX ", orbit=None, search=None)["total"] == 1
+    assert main.list_satellites(operator=None, orbit=" leo ", search=None)["total"] == 1
+    assert main.list_satellites(operator=" all ", orbit=" ALL ", search=None)["total"] == 1
+    assert main.list_satellites(operator=" ", orbit="  ", search=None)["total"] == 1
+    # A padded value that really does not match still filters.
+    assert main.list_satellites(operator=" Planet ", orbit=None, search=None)["total"] == 0
