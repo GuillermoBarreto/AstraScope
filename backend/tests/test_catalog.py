@@ -1863,3 +1863,20 @@ def test_failed_satcat_sync_is_not_retried_on_every_request(monkeypatch) -> None
     assert error is None
     assert [item["noradId"] for item in objects] == [2]
     assert main.satcat_last_failure_at == 0.0
+
+
+def test_cors_origins_drop_trailing_slash_and_duplicates() -> None:
+    # A browser Origin header never carries a trailing slash, so a
+    # configured "https://example.com/" matched nothing and that
+    # origin silently failed CORS. The slash is config punctuation,
+    # not part of the origin: strip it, and a repeat of an origin
+    # already listed (with or without the slash) lists once.
+    settings = Settings(cors_origins=(
+        "https://example.com/, https://example.com, "
+        "https://www.guillermobarreto.dev/, http://localhost:5173, /"
+    ))
+    assert settings.cors_origins_list() == [
+        "https://example.com",
+        "https://www.guillermobarreto.dev",
+        "http://localhost:5173",
+    ]
