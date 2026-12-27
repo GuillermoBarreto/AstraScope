@@ -294,6 +294,38 @@ def test_fireball_count_disagreeing_with_rows_is_malformed(monkeypatch) -> None:
     assert body["error"] is None
 
 
+def test_fireball_underscore_string_count_is_malformed(monkeypatch) -> None:
+    # int("1_0") is 10 via Python digit grouping, so a string count
+    # with an underscore passed every count check and, with ten rows,
+    # served as a good sync. Every other numeric parser here rejects
+    # underscores for exactly this reason (#131 family); the count is
+    # malformed data like "many" already is.
+    row = ["2026-08-01 01:02:03", "2.5", "0.1"]
+    payload = {"count": "1_0", "fields": ["date", "energy", "impact-e"],
+               "data": [row] * 10}
+    monkeypatch.setattr(
+        fireball_service,
+        "urlopen",
+        lambda *args, **kwargs: _FakeJsonResponse(json.dumps(payload).encode()),
+    )
+    fireball_service._fetch_fireballs_cached.cache_clear()
+    body = TestClient(app).get("/api/impact/fireballs?days=35").json()
+    assert body["fireballs"] == []
+    assert body["source"] == "unavailable"
+    assert body["error"]["code"] == "UPSTREAM_UNAVAILABLE"
+    # A plain numeric string count still works.
+    payload = {**_fireball_payload("1")}
+    monkeypatch.setattr(
+        fireball_service,
+        "urlopen",
+        lambda *args, **kwargs: _FakeJsonResponse(json.dumps(payload).encode()),
+    )
+    fireball_service._fetch_fireballs_cached.cache_clear()
+    body = TestClient(app).get("/api/impact/fireballs?days=35").json()
+    assert len(body["fireballs"]) == 1
+    assert body["error"] is None
+
+
 def test_fireball_days_clamped_before_cache_key(monkeypatch) -> None:
     # days=0 and days=1 request the same upstream range, so they must share a
     # single lru_cache entry instead of issuing duplicate upstream calls.

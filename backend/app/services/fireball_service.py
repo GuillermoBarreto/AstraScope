@@ -192,6 +192,12 @@ def _fetch_fireballs_cached(days: int, cache_window: int) -> list[Fireball]:
         # every other numeric field this codebase parses.
         if isinstance(raw_count, bool):
             raise ValueError("JPL Fireball API returned malformed data")
+        # int("1_0") is 10 via Python digit grouping, so an underscore
+        # string count passed as the grouped number. No upstream count
+        # is written that way; it is malformed, like "many" (#131
+        # family — every other numeric parser here already rejects it).
+        if isinstance(raw_count, str) and "_" in raw_count:
+            raise ValueError("JPL Fireball API returned malformed data")
         # int() alone took a negative count at face value (-1 served
         # the rows as a good sync, -0.5 truncated to a quiet empty
         # feed) and truncated a fractional one (1.9 read as 1). A
