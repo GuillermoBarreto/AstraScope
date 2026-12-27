@@ -386,6 +386,27 @@ def test_fireball_fields_header_must_carry_required_columns(monkeypatch) -> None
     assert body["error"] is None
 
 
+def test_fireball_duplicate_row_served_once(monkeypatch) -> None:
+    # The id is built as a dedup key, but nothing deduped on it: the
+    # same row sent twice came back as two events under one id,
+    # inflating the feed total. First copy wins; a distinct row
+    # alongside still serves.
+    row = ["2026-08-01 01:02:03", "2.5", "0.1"]
+    payload = {"count": 3, "fields": ["date", "energy", "impact-e"],
+               "data": [row, list(row), ["2026-08-02 01:02:03", "3.5", "0.2"]]}
+    monkeypatch.setattr(
+        fireball_service,
+        "urlopen",
+        lambda *args, **kwargs: _FakeJsonResponse(json.dumps(payload).encode()),
+    )
+    fireball_service._fetch_fireballs_cached.cache_clear()
+    body = TestClient(app).get("/api/impact/fireballs?days=37").json()
+    assert body["error"] is None
+    assert [event["id"] for event in body["fireballs"]] == [
+        "2026-08-01T01-02-03", "2026-08-02T01-02-03"]
+    assert body["total"] == 2
+
+
 def test_fireball_days_clamped_before_cache_key(monkeypatch) -> None:
     # days=0 and days=1 request the same upstream range, so they must share a
     # single lru_cache entry instead of issuing duplicate upstream calls.
