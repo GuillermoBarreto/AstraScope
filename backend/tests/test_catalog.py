@@ -1820,3 +1820,46 @@ def test_normalize_satcat_decay_before_launch_reads_as_no_dates() -> None:
     assert item["launchDate"] == "2020-01-01"
     assert item["decayDate"] == "2020-01-01"
     assert item["operationalStatus"] == "DECAYED"
+
+
+def test_failed_satcat_sync_is_not_retried_on_every_request(monkeypatch) -> None:
+    # The orbital path arms a 5-minute retry gate after a primary
+    # failure, but the public catalog had none: with a stale SATCAT
+    # cache and the sync failing, every request paid a fresh failed
+    # download before serving the stale copy. A failed sync now
+    # arms the same gate; the stale copy and the error still serve,
+    # and the sync runs again once the gate expires.
+    stale = ([{"noradId": 25544}], "2020-01-01T00:00:00+00:00")
+    monkeypatch.setattr(main, "read_public_catalog_cache", lambda: stale)
+    monkeypatch.setattr(main, "satcat_last_failure_at", 0.0, raising=False)
+    monkeypatch.setattr(main, "satcat_last_failure_error", None, raising=False)
+    calls = []
+
+    def fail_sync(_cache_window: int):
+        calls.append(_cache_window)
+        raise ValueError("sync down")
+
+    monkeypatch.setattr(main, "fetch_public_catalog", fail_sync)
+
+    first = main.public_catalog()
+    second = main.public_catalog()
+
+    assert len(calls) == 1
+    assert first[2] == "stale-cache"
+    assert second == first
+
+    # Once the gate expires the sync is tried again, and a success
+    # clears the gate instead of leaving it armed.
+    monkeypatch.setattr(
+        main, "satcat_last_failure_at",
+        time.time() - main.FAILURE_RETRY_SECONDS - 1,
+    )
+    monkeypatch.setattr(
+        main, "fetch_public_catalog",
+        lambda _cache_window: ([{"noradId": 2}], "2026-01-01T00:00:00+00:00"),
+    )
+    objects, _updated_at, source, error = main.public_catalog()
+    assert source == "celestrak-satcat"
+    assert error is None
+    assert [item["noradId"] for item in objects] == [2]
+    assert main.satcat_last_failure_at == 0.0

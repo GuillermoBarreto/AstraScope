@@ -66,6 +66,11 @@ CELESTRAK_TIMEOUT_SECONDS = 120
 CACHE_SCHEMA_VERSION = 4
 last_failure_at = 0.0
 last_failure_error: str | None = None
+# The SATCAT sync gets its own retry gate, separate from the
+# orbital one above: the two providers fail independently, so one
+# being down must not suppress retries of the other.
+satcat_last_failure_at = 0.0
+satcat_last_failure_error: str | None = None
 
 
 @app.get("/health")
@@ -882,20 +887,35 @@ def fetch_public_catalog(cache_window: int) -> tuple[list[dict[str, Any]], str]:
 
 
 def public_catalog() -> tuple[list[dict[str, Any]], str, str, str | None]:
+    global satcat_last_failure_at, satcat_last_failure_error
     cached = read_public_catalog_cache()
     if cached:
         age = _cache_timestamp_age(cached[1])
         if age is not None and age.total_seconds() < SATCAT_CACHE_SECONDS:
             return cached[0], cached[1], "cache", None
+    # Same retry gate the orbital path arms after a primary failure:
+    # without it, a failing sync (up to the 120s download timeout)
+    # was retried on every catalog request before the stale copy
+    # could serve. Inside the gate, serve what the failed sync
+    # served — stale cache, or unavailable — with its error.
+    if time.time() - satcat_last_failure_at < FAILURE_RETRY_SECONDS:
+        if cached:
+            return cached[0], cached[1], "stale-cache", satcat_last_failure_error
+        return [], datetime.now(timezone.utc).isoformat(), "unavailable", satcat_last_failure_error
     try:
         window = int(datetime.now(timezone.utc).timestamp() // SATCAT_CACHE_SECONDS)
         objects, updated_at = fetch_public_catalog(window)
+        satcat_last_failure_at = 0.0
+        satcat_last_failure_error = None
         return objects, updated_at, "celestrak-satcat", None
     except (URLError, TimeoutError, json.JSONDecodeError, ValueError, OSError) as exc:
         logger.warning("SATCAT sync failed (%s): %s", type(exc).__name__, exc)
+        satcat_last_failure_at = time.time()
         if cached:
-            return cached[0], cached[1], "stale-cache", f"{type(exc).__name__}: catalog sync failed"
-        return [], datetime.now(timezone.utc).isoformat(), "unavailable", f"{type(exc).__name__}: catalog unavailable"
+            satcat_last_failure_error = f"{type(exc).__name__}: catalog sync failed"
+            return cached[0], cached[1], "stale-cache", satcat_last_failure_error
+        satcat_last_failure_error = f"{type(exc).__name__}: catalog unavailable"
+        return [], datetime.now(timezone.utc).isoformat(), "unavailable", satcat_last_failure_error
 
 
 @lru_cache(maxsize=1)
