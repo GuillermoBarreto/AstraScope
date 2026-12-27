@@ -288,4 +288,13 @@ def _fetch_neos_cached(days: int, key_fingerprint: str, cache_window: int) -> li
         for entry in entries:
             if isinstance(entry, dict) and (normalized := normalize_neo(entry)) is not None:
                 objects.append(normalized)
-    return sorted(objects, key=lambda item: (item.closeApproachDate, item.name))
+    # The same object can be listed under two date buckets; the id
+    # is a dedup key, so serve it once. Sort first so the copy kept
+    # is the earliest approach, not whichever bucket came first.
+    seen: set[str] = set()
+    unique = []
+    for item in sorted(objects, key=lambda item: (item.closeApproachDate, item.name)):
+        if item.id not in seen:
+            seen.add(item.id)
+            unique.append(item)
+    return unique
