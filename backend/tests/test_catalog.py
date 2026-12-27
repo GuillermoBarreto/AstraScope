@@ -92,6 +92,22 @@ def test_normalize_satnogs_fractional_norad_id_is_malformed() -> None:
             normalize_satnogs({**ISS, "norad_cat_id": bad_id})
 
 
+def test_normalize_satnogs_double_signed_drag_field_is_malformed() -> None:
+    # The implied-decimal parser stripped every leading sign with
+    # lstrip("+-"), so a BSTAR slot of "+-1218-3" (or "--1218-3")
+    # parsed as a clean drag term instead of a malformed record.
+    # A TLE field carries at most one sign, the way the underscore
+    # spelling already reads as malformed (#131 family).
+    for slot in ("+-1218-3", "--1218-3", "++1218-3", "-+1218-3"):
+        line1 = ISS["tle1"][:53] + slot + ISS["tle1"][61:]
+        with pytest.raises(ValueError, match="Invalid SatNOGS TLE record"):
+            normalize_satnogs({**ISS, "tle1": line1})
+    # A single sign, or none, still parses.
+    assert normalize_satnogs(ISS)["bstar"] > 0
+    line1 = ISS["tle1"][:53] + "-12183-3" + ISS["tle1"][61:]
+    assert normalize_satnogs({**ISS, "tle1": line1})["bstar"] < 0
+
+
 def test_normalize_satnogs_treats_non_string_name_as_absent() -> None:
     # a dict tle0 used to become a "{...}" literal satellite name; a
     # wrong-typed value is absent, like the GP/satcat normalizers do

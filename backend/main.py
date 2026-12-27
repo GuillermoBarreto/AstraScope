@@ -530,7 +530,11 @@ def _tle_scientific(text: str) -> float:
         # (issue #131), so it is a malformed record.
         raise ValueError("Invalid SatNOGS TLE record")
     sign = -1.0 if field.startswith("-") else 1.0
-    digits = field.lstrip("+-")
+    # Strip one sign, not every leading sign: lstrip("+-") read a
+    # double-signed slot ("+-1218-3", "--1218-3") as a clean drag
+    # term. A TLE field carries at most one sign, so a second one
+    # lands in the mantissa below and fails to parse there.
+    digits = field[1:] if field[:1] in ("+", "-") else field
     # The format is a mantissa plus a two-digit exponent, so a field
     # shorter than three characters cannot hold both: "12" used to
     # parse as 0.0 (float("0.") is 0.0) and silently report no drag
