@@ -1056,7 +1056,11 @@ def _list_satellites_impl(
             cache_age = _cache_timestamp_age(cached[1])
         else:
             cache_age = None
-        if cached and cache_age and cache_age.total_seconds() < CACHE_SECONDS and cached[2] in {"celestrak", "spacetrack", "satnogs"}:
+        # `cache_age is not None`, not truthiness: timedelta(0) is
+        # falsy, so a cache stamped exactly now used to read as no
+        # cache and trigger a re-sync (public_catalog checks it
+        # this way already).
+        if cached and cache_age is not None and cache_age.total_seconds() < CACHE_SECONDS and cached[2] in {"celestrak", "spacetrack", "satnogs"}:
             # A cache written by the SatNOGS fallback is fresh provider data,
             # not stale: its age is still bounded by CACHE_SECONDS, and the
             # "satnogs" upstream label already tells clients where it came from.

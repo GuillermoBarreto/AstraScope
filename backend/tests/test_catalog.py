@@ -1773,3 +1773,30 @@ def test_normalize_satcat_pads_non_padded_dates_to_iso() -> None:
     # A canonical date is served unchanged.
     item = normalize_satcat(satcat_record())
     assert item["launchDate"] == "1998-11-20"
+
+
+def test_zero_age_disk_cache_is_fresh_not_a_miss(monkeypatch) -> None:
+    # The freshness check read `if cached and cache_age and ...`,
+    # and timedelta(0) is falsy: a cache stamped exactly now — the
+    # freshest it can be — fell through to a primary re-sync
+    # instead of being served. public_catalog already checks
+    # `age is not None`; the orbital path now does the same.
+    from datetime import timedelta
+    stamp = "2026-08-01T00:00:00+00:00"
+    record = {"noradId": 25544, "name": "ISS (ZARYA)", "operator": "NASA", "orbit": "LEO", "objectType": "PAYLOAD"}
+    monkeypatch.setattr(main, "read_disk_cache", lambda: ([record], stamp, "celestrak"))
+    monkeypatch.setattr(main, "_cache_timestamp_age", lambda updated_at: timedelta(0))
+    monkeypatch.setattr(main, "last_failure_at", 0.0)
+    primary_calls = []
+
+    def fake_primary(cache_window):
+        primary_calls.append(cache_window)
+        return ([dict(record, noradId=99999)], stamp, "celestrak")
+
+    monkeypatch.setattr(main, "fetch_primary_catalog", fake_primary)
+
+    response = main.list_satellites(operator=None, orbit=None, search=None)
+
+    assert response["source"] == "cache"
+    assert [item["noradId"] for item in response["satellites"]] == [25544]
+    assert primary_calls == []
