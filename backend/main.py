@@ -375,11 +375,12 @@ def _satcat_date(value: Any) -> str | None:
     if not text:
         return None
     try:
-        datetime.strptime(text, "%Y-%m-%d")
+        # Serve the parsed date, not the raw text: strptime accepts
+        # a non-padded "1998-11-2", which used to be served as-is
+        # while the datetime form below was normalized to ISO.
+        return datetime.strptime(text, "%Y-%m-%d").date().isoformat()
     except ValueError:
         pass
-    else:
-        return text
     # A full ISO datetime carries an unambiguous date part: take it, the
     # way the NEO approach-date fix does for the same shape. A string
     # that is not a date or a datetime at all still reads as no date.

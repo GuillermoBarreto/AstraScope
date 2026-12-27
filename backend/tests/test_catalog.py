@@ -1758,3 +1758,18 @@ def test_duplicate_norad_id_in_catalog_served_once(tmp_path, monkeypatch) -> Non
         assert [item["noradId"] for item in satellites] == [25544, 44713]
     finally:
         main.fetch_spacetrack_catalog.cache_clear()
+
+
+def test_normalize_satcat_pads_non_padded_dates_to_iso() -> None:
+    # strptime accepts a non-padded "1998-11-2", and _satcat_date
+    # returned the raw text, so launchDate/decayDate were served
+    # non-ISO while the datetime form of the same date was
+    # normalized to YYYY-MM-DD. The NEO approach date is already
+    # normalized for the feed sort; serve the parsed date here too.
+    item = normalize_satcat(satcat_record(LAUNCH_DATE="1998-11-2", DECAY_DATE="2020-1-1"))
+    assert item["launchDate"] == "1998-11-02"
+    assert item["decayDate"] == "2020-01-01"
+    assert item["operationalStatus"] == "DECAYED"
+    # A canonical date is served unchanged.
+    item = normalize_satcat(satcat_record())
+    assert item["launchDate"] == "1998-11-20"
