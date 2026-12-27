@@ -627,7 +627,15 @@ def normalize_satnogs(entry: dict[str, Any]) -> dict[str, Any]:
     raan = _tle_float(line2[17:25])
     if not 0 <= raan <= 360:
         raan = 0
-    eccentricity = _tle_float(f"0.{line2[26:33].strip()}")
+    # A blank eccentricity slot must not reach the implied-decimal
+    # parse: float("0.") is 0.0, so it used to serve a perfectly
+    # circular orbit instead of a malformed record, the way a blank
+    # inclination or mean-motion slot already reads. An all-zero
+    # slot is a real circular orbit and still parses below.
+    eccentricity_slot = line2[26:33].strip()
+    if not eccentricity_slot:
+        raise ValueError("Invalid SatNOGS TLE record")
+    eccentricity = _tle_float(f"0.{eccentricity_slot}")
     if not 0 <= eccentricity < 1:
         eccentricity = 0
     arg_pericenter = _tle_float(line2[34:42])

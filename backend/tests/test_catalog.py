@@ -125,6 +125,21 @@ def test_normalize_satnogs_blank_tle0_falls_back_to_unknown() -> None:
     assert satellite["name"] == "Unknown satellite"
 
 
+def test_normalize_satnogs_blank_eccentricity_is_malformed() -> None:
+    # Eccentricity is parsed as float(f"0.{slot.strip()}"), so a blank
+    # slot became float("0.") — 0.0, a perfectly circular orbit —
+    # instead of a malformed record. Every other core element
+    # (inclination, RAAN, mean motion) already raises on a blank slot
+    # and the record is skipped; eccentricity is no different. An
+    # all-zero slot is a real circular orbit and still serves.
+    line2 = ISS["tle2"][:26] + "       " + ISS["tle2"][33:]
+    with pytest.raises(ValueError, match="Invalid SatNOGS TLE record"):
+        normalize_satnogs({**ISS, "tle2": line2})
+    assert normalize_satnogs(ISS)["eccentricity"] == pytest.approx(0.0007172)
+    line2 = ISS["tle2"][:26] + "0000000" + ISS["tle2"][33:]
+    assert normalize_satnogs({**ISS, "tle2": line2})["eccentricity"] == 0.0
+
+
 def satcat_record(**overrides):
     record = {
         "OBJECT_NAME": "ISS (ZARYA)",
